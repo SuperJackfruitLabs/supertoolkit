@@ -149,7 +149,12 @@ func newEgressFixture(t *testing.T, cfgBody string) *egressFixture {
 
 // client follows redirects, as mcp-server-fetch does.
 func (f *egressFixture) client(ident string) *http.Client {
-	pu, _ := url.Parse(ProxyURLFor(f.proxy, "", ident))
+	// A server's identity is its own credential, as `stk mcp serve` gives its child.
+	key := ""
+	if ident != "" {
+		key = f.b.ServerProxyKey(ident)
+	}
+	pu, _ := url.Parse(ProxyURLFor(f.proxy, key, ident))
 	return &http.Client{
 		Transport: &http.Transport{Proxy: http.ProxyURL(pu), TLSClientConfig: f.clientCA, DisableKeepAlives: true},
 		Timeout:   10 * time.Second,
@@ -348,24 +353,5 @@ func TestATunnelWithNoEgressIsStillRecorded(t *testing.T) {
 	r := f.lastRecord(t)
 	if r.Kind != KindTunnel || r.Status != "tunnelled, not decided" || r.Host != "public.test" {
 		t.Fatalf("record %+v", r)
-	}
-}
-
-func TestIdentityTravelsInTheProxyUser(t *testing.T) {
-	// With a key, stk+<server> is accepted and selects that server's egress;
-	// a stranger's user name is refused.
-	f := newEgressFixture(t, fetchEgress)
-	f.b.proxyKey = "k"
-	for user, want := range map[string]bool{"stk": true, "stk+fetch": true, "admin": false} {
-		r, _ := http.NewRequest(http.MethodConnect, "http://x", nil)
-		r.SetBasicAuth(user, "k")
-		r.Header.Set("Proxy-Authorization", r.Header.Get("Authorization"))
-		ok, ident := f.b.authorized(r)
-		if ok != want {
-			t.Errorf("%s: authorized %v", user, ok)
-		}
-		if user == "stk+fetch" && ident != "fetch" {
-			t.Errorf("identity %q", ident)
-		}
 	}
 }

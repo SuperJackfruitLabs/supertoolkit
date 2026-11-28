@@ -126,7 +126,8 @@ servers:
 
 	srv, _ := cfg.Server("fetch")
 	gate := &mcpserve.Local{Config: func() *policy.Config { return cfg }, Server: "fetch", Caller: "test", Ledger: rig.led}
-	spec := controlplane.ServeSpec{Command: srv.Command, Network: srv.Network, ProxyAddr: pln.Addr().String(), CAPEM: string(brokerCA.CertPEM())}
+	spec := controlplane.ServeSpec{Command: srv.Command, Network: srv.Network, ProxyAddr: pln.Addr().String(),
+		ProxyKey: b.ServerProxyKey("fetch"), CAPEM: string(brokerCA.CertPEM())}
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 	host, cleanup, err := launchFronted(ctx, "fetch", spec, func(remote string) { rig.led.Append(controlplane.ViolationEntry("fetch", "test", remote)) })

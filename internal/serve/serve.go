@@ -214,7 +214,7 @@ func Command(args []string, version string) error {
 		defer localstate.RemoveProxyAddr(dir)
 	}
 	svc.ChildEnvFor = sess.ChildEnvFor
-	svc.ProxyAddr, svc.ProxyKey, svc.CAPath = sess.Addr, opts.Key, sess.CAPath
+	svc.ProxyAddr, svc.CAPath, svc.ServerProxyKey = sess.Addr, sess.CAPath, sess.Broker.ServerProxyKey
 	rl := livepolicy.NewReloader(localstate.ConfigPath(), live, sess.Broker, store)
 	svc.Reload = rl.Reload
 

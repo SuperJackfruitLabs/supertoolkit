@@ -7,6 +7,14 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
 
 ## Unreleased
 
+- A fronted server's egress identity is now bound to a credential of its own. The proxy took the
+  identity from the user name alone (`stk+<server>`) and accepted the one proxy key for every
+  name, so a client could pick whose `egress:` decided its requests. The broker now mints a
+  separate proxy password for each server, which `stk mcp serve` gives its child, and refuses a
+  server name presented with the proxy key, another server's password or none (`407`). A server
+  that policy no longer declares is refused too. Nothing changes in the policy file. A server
+  started by an older `stk mcp serve` must be restarted once after the upgrade.
+
 - A built-in service's capability policy now holds on the proxy too, as the README has always
   said: a read is agent-callable, a write needs approval, and anything the catalogue does not
   name is treated as a write. Until now `approval` and `deny` applied only through `stk mcp`, and

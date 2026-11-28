@@ -13,7 +13,17 @@ import (
 const (
 	ProxyKeyFile  = "proxy.key"
 	ProxyAddrFile = "proxy.addr"
+	// ProxyIdentityKeyFile holds the secret the broker derives each fronted server's own proxy
+	// credential from. It is never handed to a client: holding it is holding every identity.
+	ProxyIdentityKeyFile = "proxy-identity.key"
 )
+
+// LoadOrCreateProxyIdentityKey returns this install's identity secret, creating it on first use.
+// It is kept on disk, under the same rules as the proxy key, so a server started before the
+// broker restarted keeps a credential the broker still accepts.
+func LoadOrCreateProxyIdentityKey(dir string) (string, error) {
+	return loadOrCreateKey(dir, ProxyIdentityKeyFile)
+}
 
 // LoadOrCreateProxyKey returns this install's proxy key, creating it on first
 // use.
@@ -24,7 +34,11 @@ const (
 // anything wider rather than quietly tightened — a key a second user could
 // already read is a key that must be rotated, not repaired.
 func LoadOrCreateProxyKey(dir string) (string, error) {
-	path := filepath.Join(dir, ProxyKeyFile)
+	return loadOrCreateKey(dir, ProxyKeyFile)
+}
+
+func loadOrCreateKey(dir, name string) (string, error) {
+	path := filepath.Join(dir, name)
 	if key, err := ReadProxyKey(path); !errors.Is(err, os.ErrNotExist) {
 		return key, err
 	}
@@ -35,7 +49,7 @@ func LoadOrCreateProxyKey(dir string) (string, error) {
 	key := base64.RawURLEncoding.EncodeToString(buf)
 	// Written to a private temp file and linked into place, so a reader never
 	// sees a partial key and two first runs cannot overwrite each other.
-	tmp, err := writeTemp0600(dir, ProxyKeyFile, []byte(key))
+	tmp, err := writeTemp0600(dir, name, []byte(key))
 	if err != nil {
 		return "", err
 	}

@@ -76,6 +76,12 @@ func StartWith(cfg *policy.Config, store *credential.Store, dir string, o Option
 	if err != nil {
 		return nil, err
 	}
+	// Kept in the state directory beside the proxy key, and never given to a client: each
+	// fronted server's own proxy credential is derived from it.
+	identityKey, err := localstate.LoadOrCreateProxyIdentityKey(dir)
+	if err != nil {
+		return nil, err
+	}
 	b, err := broker.New(broker.Options{
 		Config: cfg, CA: ca,
 		// The only inbound path for a secret, and the one place every scheme
@@ -86,7 +92,7 @@ func StartWith(cfg *policy.Config, store *credential.Store, dir string, o Option
 			return secrets.SecretSource(st.Cfg, store, st.Acqs)(service)
 		},
 		Observer: obs,
-		ProxyKey: o.Key,
+		ProxyKey: o.Key, IdentityKey: identityKey,
 	})
 	if err != nil {
 		return nil, err

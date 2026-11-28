@@ -5,6 +5,6 @@
   "gosec": 152,
   "misspell": 4,
   "nilerr": 7,
-  "noctx": 121,
+  "noctx": 119,
   "staticcheck": 14
 }
