@@ -70,7 +70,7 @@ func newMeasureRig(t *testing.T, handler http.Handler, clientAuth tls.ClientAuth
 
 	dir := t.TempDir()
 	cfgPath := filepath.Join(dir, "supertoolkit.yaml")
-	os.WriteFile(cfgPath, []byte("workspace: measure\nservices:\n  github:\n    scopes: []\n"), 0o600)
+	os.WriteFile(cfgPath, []byte("workspace: measure\nservices:\n  github:\n    scopes: []\n    capabilities:\n      create_issue: agent\n"), 0o600)
 	cfg, err := policy.Load(cfgPath)
 	if err != nil {
 		t.Fatal(err)
@@ -160,7 +160,7 @@ func TestMeasureLargeBodiesAreTransparent(t *testing.T) {
 		rand.Read(body)
 		want := sha256.Sum256(body)
 
-		req, _ := http.NewRequest("POST", "https://api.github.com/upload", bytes.NewReader(body))
+		req, _ := http.NewRequest("POST", "https://api.github.com/repos/acme/widgets/issues", bytes.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+broker.Placeholder("github"))
 		req.ContentLength = int64(size)
 

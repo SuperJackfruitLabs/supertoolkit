@@ -36,6 +36,10 @@ var knownMethods = map[string]bool{
 
 var overrideHeaders = []string{"X-HTTP-Method-Override", "X-Method-Override", "X-HTTP-Method"}
 
+// OverrideHeaders are the request headers that ask a provider to act as another method. A
+// request carrying one is never decided by the method on its request line.
+func OverrideHeaders() []string { return append([]string(nil), overrideHeaders...) }
+
 // Rule allows or denies one method on one path pattern, optionally only when
 // body conditions hold.
 type Rule struct {

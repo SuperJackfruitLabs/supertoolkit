@@ -769,6 +769,53 @@ func (e *Entry) CapabilityFor(method, path string) (Capability, bool) {
 	return Capability{}, false
 }
 
+// CapabilitiesForRequest lists every capability a proxied request represents: the same method,
+// the capability's own host, the path template, and any literal query the template carries.
+//
+// CapabilityFor names a request for the audit and ignores host and query. This one decides
+// policy, so it is strict: a path on another of the service's hosts, or an STS action other than
+// the one the template names, is no capability at all.
+func (e *Entry) CapabilitiesForRequest(method, host, path string, query url.Values) []Capability {
+	var out []Capability
+	for _, c := range e.Capabilities {
+		if !strings.EqualFold(c.Method, method) {
+			continue
+		}
+		want := c.Host
+		if want == "" {
+			want = e.Host
+		}
+		if !strings.EqualFold(want, host) || !pathMatchesTemplate(path, c.Path) {
+			continue
+		}
+		if !queryMatchesTemplate(query, c.Path) {
+			continue
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// queryMatchesTemplate holds a request to the literal query a template names: each of its keys
+// must appear exactly once, with the template's value. A template with no query asks nothing.
+func queryMatchesTemplate(query url.Values, template string) bool {
+	_, raw, has := strings.Cut(template, "?")
+	if !has {
+		return true
+	}
+	want, err := url.ParseQuery(raw)
+	if err != nil {
+		return false
+	}
+	for k, vs := range want {
+		got := query[k]
+		if len(got) != 1 || len(vs) != 1 || got[0] != vs[0] {
+			return false
+		}
+	}
+	return true
+}
+
 // pathMatchesTemplate compares a concrete path against one holding {name}
 // segments. A template segment matches any single non-empty segment, which is
 // enough because every catalogue path is a fixed shape — no wildcards, no

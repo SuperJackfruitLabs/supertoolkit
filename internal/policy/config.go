@@ -99,6 +99,10 @@ func (s *Service) Labels() map[string]string {
 // Rules is the request rule set of a forge service, nil for a built-in.
 func (s *Service) Rules() *rules.Set { return s.ruleSet }
 
+// DropRulesForTest removes a service's rule set, for tests of what the broker does with a forge
+// service that has none. Parse never produces one: a forge service always loads with rules.
+func DropRulesForTest(s *Service) { s.ruleSet = nil }
+
 // AllowGraphQL reports whether /graphql is reachable; false unless set.
 func (s *Service) AllowGraphQL() bool { return s.allowGraphQL }
 

@@ -198,6 +198,17 @@ type snapshot struct {
 	cfg    *policy.Config
 	byHost map[string]*policy.Service
 	routes map[string][]*policy.Service
+	// extra are the Options.Intercept hosts, which stand in for a service's own host.
+	extra map[string]bool
+}
+
+// catalogHost is the host svc's capabilities are matched against for a request to host: host
+// itself, or the service's primary host when host is an extra intercepted name standing in for it.
+func (s *snapshot) catalogHost(svc *policy.Service, host string) string {
+	if s.extra[host] {
+		return svc.Entry().Host
+	}
+	return host
 }
 
 // build makes a snapshot from cfg, including the extra intercepted hosts.
@@ -233,7 +244,9 @@ func (b *Broker) build(cfg *policy.Config) (*snapshot, error) {
 			return nil, fmt.Errorf("broker: Intercept needs at least one configured service to borrow a scheme from")
 		}
 		svc, _ := cfg.Service(names[0])
+		s.extra = map[string]bool{}
 		for _, h := range b.extra {
+			s.extra[h] = true
 			s.byHost[h] = svc
 			s.routes[h] = []*policy.Service{svc}
 		}
@@ -622,22 +635,27 @@ See docs/limitations.md.
 		return
 	}
 
-	// Rules are decided before the secret is fetched: a request the rules do
-	// not allow never causes the credential to be read, let alone sent.
-	if set := svc.Rules(); set != nil {
-		id, reason, ok := b.decide(r, set, svc)
-		// The rule that allowed a request is evidence too, not only a denial's.
-		rec.Rule = id
-		if !ok {
-			b.denied.Add(1)
-			rec.Rule = id
-			rec.Status = "403 denied: " + id
-			b.record(rec)
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.WriteHeader(http.StatusForbidden)
-			fmt.Fprintf(w, "supertoolkit denied this request: rule %s (%s). Nothing was sent.\n", id, reason)
-			return
-		}
+	// Policy is decided before the secret is fetched: a request it does not allow never causes
+	// the credential to be read, let alone sent. A forge service is decided by its rules, and a
+	// forge service without a rule set is refused, never forwarded. Every other service is
+	// decided by its capability policy, so `approval` and `deny` hold on this path too.
+	var id, reason string
+	var allowed bool
+	if svc.Entry().Forge != nil {
+		id, reason, allowed = b.decide(r, svc.Rules(), svc)
+	} else {
+		id, reason, allowed = decideBuiltin(r, svc, snap.catalogHost(svc, host))
+	}
+	// The rule that allowed a request is evidence too, not only a denial's.
+	rec.Rule = id
+	if !allowed {
+		b.denied.Add(1)
+		rec.Status = "403 denied: " + id
+		b.record(rec)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprintf(w, "supertoolkit denied this request: rule %s (%s). Nothing was sent.\n", id, reason)
+		return
 	}
 
 	// The secret source reads the caller's shared policy holder, not this
