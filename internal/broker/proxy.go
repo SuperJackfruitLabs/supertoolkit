@@ -9,6 +9,8 @@ package broker
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
@@ -104,6 +106,10 @@ type Broker struct {
 
 	// proxyKey gates use of the broker. Never logged, recorded or returned.
 	proxyKey string
+	// identityKey is the secret each fronted server's own proxy credential is derived from. It
+	// is never the proxy key and never leaves the broker: a client holding it could mint any
+	// identity.
+	identityKey []byte
 }
 
 // Options configure a broker. Only cfg, ca and src are required.
@@ -137,6 +143,11 @@ type Options struct {
 	// broker only: it is not a service credential, never unlocks a secret, and
 	// is never logged or recorded. Empty means no authentication.
 	ProxyKey string
+	// IdentityKey is the secret the per-server proxy credentials are derived from
+	// (ServerProxyKey). It must be one no client is ever given, and so never the proxy key.
+	// Empty means a random one for this broker's lifetime: a server's credential then stops
+	// working when the broker restarts.
+	IdentityKey string
 }
 
 // ProxyURL is the proxy address a caller uses when ProxyKey is set.
@@ -170,6 +181,13 @@ func New(o Options) (*Broker, error) {
 	if b.log == nil {
 		b.log = slog.New(slog.DiscardHandler)
 	}
+	b.identityKey = []byte(o.IdentityKey)
+	if len(b.identityKey) == 0 {
+		b.identityKey = make([]byte, 32)
+		if _, err := rand.Read(b.identityKey); err != nil {
+			return nil, fmt.Errorf("broker: no identity key: %w", err)
+		}
+	}
 	if b.upstream == nil {
 		b.upstream = &http.Transport{
 			ForceAttemptHTTP2: true,
@@ -198,6 +216,17 @@ type snapshot struct {
 	cfg    *policy.Config
 	byHost map[string]*policy.Service
 	routes map[string][]*policy.Service
+	// extra are the Options.Intercept hosts, which stand in for a service's own host.
+	extra map[string]bool
+}
+
+// catalogHost is the host svc's capabilities are matched against for a request to host: host
+// itself, or the service's primary host when host is an extra intercepted name standing in for it.
+func (s *snapshot) catalogHost(svc *policy.Service, host string) string {
+	if s.extra[host] {
+		return svc.Entry().Host
+	}
+	return host
 }
 
 // build makes a snapshot from cfg, including the extra intercepted hosts.
@@ -233,7 +262,9 @@ func (b *Broker) build(cfg *policy.Config) (*snapshot, error) {
 			return nil, fmt.Errorf("broker: Intercept needs at least one configured service to borrow a scheme from")
 		}
 		svc, _ := cfg.Service(names[0])
+		s.extra = map[string]bool{}
 		for _, h := range b.extra {
+			s.extra[h] = true
 			s.byHost[h] = svc
 			s.routes[h] = []*policy.Service{svc}
 		}
@@ -331,12 +362,12 @@ func (b *Broker) Serve(ln net.Listener) error {
 }
 
 // IdentityUser is the proxy user name that carries no identity. A caller that
-// speaks for a fronted server uses IdentityUser+"+"+server, so the broker can
-// decide that server's egress.
+// speaks for a fronted server uses IdentityUser+"+"+server with that server's
+// own credential (ServerProxyKey), so the broker can decide that server's egress.
 const IdentityUser = "stk"
 
-// ProxyURLFor is ProxyURL naming the server the caller speaks for. The key may
-// be empty, when the broker demands none: the identity still travels.
+// ProxyURLFor is ProxyURL for a caller that speaks for server: key is that
+// server's own credential, from ServerProxyKey, never the proxy key.
 func ProxyURLFor(addr, key, server string) string {
 	user := IdentityUser
 	if server != "" {
@@ -345,30 +376,50 @@ func ProxyURLFor(addr, key, server string) string {
 	return (&url.URL{Scheme: "http", User: url.UserPassword(user, key), Host: addr}).String()
 }
 
-// authorized reports whether r carries the proxy key, and the identity it
-// names. Only the Proxy-Authorization header is consulted; a key anywhere else
+// ServerProxyKey is the proxy credential of one fronted server: the only password the broker
+// accepts for the user IdentityUser+"+"+server. It is derived from a secret no client holds, so
+// it cannot be computed from the proxy key or from another server's credential, and it is good
+// for that one name. Like the proxy key it gates use of the broker and unlocks no secret. Only
+// whoever starts the server for the operator may be given it.
+func (b *Broker) ServerProxyKey(server string) string {
+	mac := hmac.New(sha256.New, b.identityKey)
+	mac.Write([]byte("stk proxy identity v1\x00" + server))
+	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// authorized reports whether r may use the proxy, and the identity it speaks
+// for. Only the Proxy-Authorization header is consulted; a key anywhere else
 // does not count.
 //
-// The identity selects whose egress decides a host outside policy. It is not
-// authority: it can only choose among egress rules the operator wrote, and a
-// caller naming none gets the workspace's.
-func (b *Broker) authorized(r *http.Request) (bool, string) {
+// The identity selects whose egress decides a host outside policy, so it is
+// never taken from the user name alone. A caller is a server only when it
+// presents that server's own credential and policy still declares the server:
+// the proxy key, another server's credential, or no credential at all is
+// refused for a named identity, whether or not this broker demands a proxy
+// key. A caller naming none gets the workspace's egress.
+func (b *Broker) authorized(r *http.Request, cfg *policy.Config) (bool, string) {
 	user, key, ok := proxyCreds(r)
-	ident := ""
 	if ok {
-		if rest, found := strings.CutPrefix(user, IdentityUser+"+"); found {
-			ident = rest
-		} else if user != IdentityUser {
+		if server, named := strings.CutPrefix(user, IdentityUser+"+"); named {
+			// Compared before the name is looked up, and in constant time, so neither
+			// the credential nor which servers exist can be learned from a refusal.
+			match := subtle.ConstantTimeCompare([]byte(key), []byte(b.ServerProxyKey(server))) == 1
+			if _, declared := cfg.Server(server); !match || !declared || server == "" {
+				return false, ""
+			}
+			return true, server
+		}
+		if user != IdentityUser {
 			ok = false
 		}
 	}
 	if b.proxyKey == "" {
-		return true, ident
+		return true, ""
 	}
 	if !ok {
 		return false, ""
 	}
-	return subtle.ConstantTimeCompare([]byte(key), []byte(b.proxyKey)) == 1, ident
+	return subtle.ConstantTimeCompare([]byte(key), []byte(b.proxyKey)) == 1, ""
 }
 
 func proxyCreds(r *http.Request) (user, key string, ok bool) {
@@ -386,15 +437,16 @@ func proxyCreds(r *http.Request) (user, key string, ok bool) {
 func (b *Broker) handle(w http.ResponseWriter, r *http.Request) {
 	// Judged before anything else: an unauthenticated caller is never hijacked,
 	// dialled, tunnelled or intercepted, whatever its method.
-	authed, ident := b.authorized(r)
+	// The policy is read once: the identity, the interception and the egress
+	// decisions are all made from here.
+	snap := b.snap.Load()
+	authed, ident := b.authorized(r, snap.cfg)
 	if !authed {
 		b.refused.Add(1)
 		w.Header().Set("Proxy-Authenticate", `Basic realm="stk"`)
 		http.Error(w, "proxy authentication required", http.StatusProxyAuthRequired)
 		return
 	}
-	// Read once: the interception and egress decisions are made from here.
-	snap := b.snap.Load()
 	if r.Method != http.MethodConnect {
 		// Plain http:// through the proxy is accepted only where an egress
 		// says so, and is then decided exactly like a tunnel.
@@ -622,22 +674,27 @@ See docs/limitations.md.
 		return
 	}
 
-	// Rules are decided before the secret is fetched: a request the rules do
-	// not allow never causes the credential to be read, let alone sent.
-	if set := svc.Rules(); set != nil {
-		id, reason, ok := b.decide(r, set, svc)
-		// The rule that allowed a request is evidence too, not only a denial's.
-		rec.Rule = id
-		if !ok {
-			b.denied.Add(1)
-			rec.Rule = id
-			rec.Status = "403 denied: " + id
-			b.record(rec)
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-			w.WriteHeader(http.StatusForbidden)
-			fmt.Fprintf(w, "supertoolkit denied this request: rule %s (%s). Nothing was sent.\n", id, reason)
-			return
-		}
+	// Policy is decided before the secret is fetched: a request it does not allow never causes
+	// the credential to be read, let alone sent. A forge service is decided by its rules, and a
+	// forge service without a rule set is refused, never forwarded. Every other service is
+	// decided by its capability policy, so `approval` and `deny` hold on this path too.
+	var id, reason string
+	var allowed bool
+	if svc.Entry().Forge != nil {
+		id, reason, allowed = b.decide(r, svc.Rules(), svc)
+	} else {
+		id, reason, allowed = decideBuiltin(r, svc, snap.catalogHost(svc, host))
+	}
+	// The rule that allowed a request is evidence too, not only a denial's.
+	rec.Rule = id
+	if !allowed {
+		b.denied.Add(1)
+		rec.Status = "403 denied: " + id
+		b.record(rec)
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprintf(w, "supertoolkit denied this request: rule %s (%s). Nothing was sent.\n", id, reason)
+		return
 	}
 
 	// The secret source reads the caller's shared policy holder, not this

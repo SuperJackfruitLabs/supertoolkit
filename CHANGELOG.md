@@ -7,6 +7,25 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
 
 ## Unreleased
 
+- A fronted server's egress identity is now bound to a credential of its own. The proxy took the
+  identity from the user name alone (`stk+<server>`) and accepted the one proxy key for every
+  name, so a client could pick whose `egress:` decided its requests. The broker now mints a
+  separate proxy password for each server, which `stk mcp serve` gives its child, and refuses a
+  server name presented with the proxy key, another server's password or none (`407`). A server
+  that policy no longer declares is refused too. Nothing changes in the policy file. A server
+  started by an older `stk mcp serve` must be restarted once after the upgrade.
+
+- A built-in service's capability policy now holds on the proxy too, as the README has always
+  said: a read is agent-callable, a write needs approval, and anything the catalogue does not
+  name is treated as a write. Until now `approval` and `deny` applied only through `stk mcp`, and
+  a client behind the proxy could send any method and path with the credential attached. A
+  request that needs approval is refused with `403` and the rule that decided it
+  (`policy:approval/<capability>`, `policy:deny/<capability>` or `policy:approval/unclassified`),
+  before the credential is read; ask for the effect through `stk mcp`, or open the capability to
+  the agent by name (`capabilities: { create_issue: agent }`). **This changes behaviour**: a
+  client that reached uncatalogued paths of a built-in service through the proxy is now refused.
+  A `kind: forge` service is unaffected: its `rules:` decide, as before.
+
 - A hosted approval whose requester, station, target or an argument was empty is no longer
   refused by SuperPipeline. stk left the empty value out of its preview block, which the board
   rejects, so the request was never created and the effect expired unanswered. An empty

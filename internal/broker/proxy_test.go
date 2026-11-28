@@ -266,7 +266,9 @@ func TestOutOfPolicyHostIsTunnelledNotOpened(t *testing.T) {
 // provider, is what separates "the broker dropped it" from "the provider never
 // sent one" — without it a missing trailer is ambiguous.
 func TestTrailersSurviveInterception(t *testing.T) {
-	f := newFixture(t, githubOnly)
+	f := newFixture(t, forgeAt(`    rules:
+      - allow: "GET /trailers"
+`))
 
 	control := &http.Client{Transport: &http.Transport{
 		ForceAttemptHTTP2: true,
@@ -341,7 +343,9 @@ func TestBothProtocolVersionsCarry(t *testing.T) {
 }
 
 func TestStreamingIsNotBuffered(t *testing.T) {
-	f := newFixture(t, githubOnly)
+	f := newFixture(t, forgeAt(`    rules:
+      - allow: "GET /stream"
+`))
 	resp, err := f.client(false).Get("https://api.github.com/stream")
 	if err != nil {
 		t.Fatal(err)
@@ -531,29 +535,6 @@ func TestAllowedRequestStillGetsTheCredential(t *testing.T) {
 	}
 	if f.broker.Stats().Denied != 0 || f.providerHits.Load() != 1 || f.secretCalls.Load() != 1 {
 		t.Errorf("Stats() = %+v hits %d secrets %d", f.broker.Stats(), f.providerHits.Load(), f.secretCalls.Load())
-	}
-}
-
-// A request outside the read preset is allowed for a built-in, which has no
-// rules: built-ins are untouched by enforcement.
-func TestBuiltinServiceIsUntouched(t *testing.T) {
-	f := newFixture(t, githubOnly)
-	req, _ := http.NewRequest("DELETE", "https://api.github.com/graphql", strings.NewReader("{}"))
-	req.Header.Set("Authorization", "Bearer "+Placeholder("github"))
-	resp, err := f.client(false).Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	b, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.Contains(string(b), theSecret) {
-		t.Fatalf("built-in: %d %q", resp.StatusCode, b)
-	}
-	if st := f.broker.Stats(); st.Denied != 0 || st.Swap != 1 {
-		t.Errorf("Stats() = %+v", st)
-	}
-	if recs := f.broker.Audit(); len(recs) != 1 || recs[0].Rule != "" {
-		t.Errorf("audit = %+v", recs)
 	}
 }
 

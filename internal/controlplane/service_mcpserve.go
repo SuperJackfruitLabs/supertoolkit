@@ -14,8 +14,9 @@ import (
 )
 
 // ServeSpec is what the daemon tells `stk mcp serve` about one server: how to
-// start it and how its child reaches the broker. No credential is in it — the
-// proxy key gates use of the proxy only, and the CA is public.
+// start it and how its child reaches the broker. No service credential is in it:
+// ProxyKey is that one server's own proxy credential, which gates use of the
+// proxy under that server's name only, and the CA is public.
 type ServeSpec struct {
 	Command   string            `json:"command"`
 	Args      []string          `json:"args"`
@@ -51,7 +52,7 @@ func (s *Service) handleMCPServe(uid int, cfg *policy.Config, prof *policy.Profi
 	caller := fmt.Sprintf("uid:%d mcp serve", uid)
 	switch r.Method {
 	case "mcp.spec":
-		if s.ProxyAddr == "" || s.CAPath == "" {
+		if s.ProxyAddr == "" || s.CAPath == "" || s.ServerProxyKey == nil {
 			return nil, fmt.Errorf("this broker has no proxy for a fronted server to use")
 		}
 		ca, err := os.ReadFile(s.CAPath)
@@ -60,7 +61,7 @@ func (s *Service) handleMCPServe(uid int, cfg *policy.Config, prof *policy.Profi
 		}
 		return json.Marshal(ServeSpec{
 			Command: srv.Command, Args: srv.Args, Env: srv.Env, EnvVar: srv.EnvVar, Network: srv.Network,
-			ProxyAddr: s.ProxyAddr, ProxyKey: s.ProxyKey, CAPEM: string(ca),
+			ProxyAddr: s.ProxyAddr, ProxyKey: s.ServerProxyKey(p.Server), CAPEM: string(ca),
 		})
 	case "mcp.decide":
 		d := mcpserve.Decide(cfg, prof, p.Server, p.Tool, p.Hint)

@@ -83,7 +83,7 @@ func isolationPaths(dir, cfgPath, sock string) []string {
 	creds, _ := filepath.Glob(filepath.Join(dir, "*.cred"))
 	sort.Strings(creds)
 	out = append(out, creds...)
-	for _, name := range []string{"salt", "handover.key", localstate.ProxyKeyFile, localstate.ProxyAddrFile,
+	for _, name := range []string{"salt", "handover.key", localstate.ProxyKeyFile, localstate.ProxyIdentityKeyFile, localstate.ProxyAddrFile,
 		install.PassphraseFile, "machine.key", "ca.key", "audit.log", "approvals"} {
 		out = append(out, filepath.Join(dir, name))
 	}

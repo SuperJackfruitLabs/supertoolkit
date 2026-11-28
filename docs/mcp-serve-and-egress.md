@@ -107,10 +107,14 @@ allows), then `egress:default` allows.
 - A refusal is answered before the tunnel is established (`403` to the
   `CONNECT`), so nothing reaches the destination.
 
-**Who it applies to.** The proxy learns which server a request is for from the
-proxy credential's user name: `stk+<server>` (the key is unchanged and still
-optional). `stk mcp serve` gives its child that identity. A request without
-one gets the workspace `egress`.
+**Who it applies to.** The proxy learns which server a request is for from its
+proxy credential: the user name `stk+<server>` with that server's own password.
+The broker mints one password per server name, from a secret kept in its state
+directory and never given to a client, and `stk mcp serve` gives its child the
+one for its server. The name alone selects nothing: the proxy key, another
+server's password or none is refused with `407`, whether or not the proxy
+demands a key, and so is a server that policy no longer declares. A request that
+names no server gets the workspace `egress`.
 
 **Closing the unrecorded gap.** A `CONNECT` to a host outside policy is now
 always recorded, whether or not any egress is declared. When no egress applies
@@ -207,9 +211,9 @@ servers:
 
 ### 6. The local-commands socket: the identity is the socket's
 
-A command can read its own `HTTP_PROXY`. On the shared proxy, the user name `stk+<server>` only
-selects an identity, so a command could rename itself `stk+fetch` and take fetch's wider egress.
-Operator ruling 2026-10-30: local commands get their own socket instead.
+A command can read its own `HTTP_PROXY`, and a credential handed to a command is one the command
+can read. Operator ruling 2026-10-30: local commands get their own socket instead, where the
+identity is the socket's and no credential is asked for.
 
 ```
 stk serve --local-commands-socket /run/stk/local-commands.sock --local-commands-mode 0660

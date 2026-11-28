@@ -298,6 +298,10 @@ const probeSecret = "stk-probe-substituted-value"
 // local stand-in, and the probe never reads the real store.
 const probeService = "github"
 
+// probePath is a read the probe service's policy lets an agent make, so the request is allowed
+// through the broker like any other brokered read.
+const probePath = "/user"
+
 // probeConfig names a service whose host is the .invalid probe host. It is a
 // real catalogue service so policy loads, with its host overridden by the
 // broker's dialler rather than by the catalogue.
@@ -406,15 +410,15 @@ func (r *probeRig) classify(client, out string, err error) probeResult {
 func (r *probeRig) probeCurl() probeResult {
 	return r.run("curl", r.env(), "curl", "-sS", "-m", "15",
 		"-H", "Authorization: Bearer "+broker.Placeholder(probeService),
-		"https://"+probeHost+"/")
+		"https://"+probeHost+probePath)
 }
 
 func (r *probeRig) probePython() probeResult {
 	script := fmt.Sprintf(`import urllib.request,sys
-req=urllib.request.Request("https://%s/",headers={"Authorization":"Bearer %s"})
+req=urllib.request.Request("https://%s%s",headers={"Authorization":"Bearer %s"})
 try: sys.stdout.write(urllib.request.urlopen(req,timeout=15).read().decode())
 except Exception as e: sys.stdout.write(str(e))
-`, probeHost, broker.Placeholder(probeService))
+`, probeHost, probePath, broker.Placeholder(probeService))
 	return r.run("python3 urllib", r.env(), "python3", "-c", script)
 }
 
@@ -423,10 +427,10 @@ except Exception as e: sys.stdout.write(str(e))
 // exists to surface. `stk run` sets it; a client run outside `stk run` does not
 // have it, and this reports what the current environment actually does.
 func (r *probeRig) probeNode() probeResult {
-	script := fmt.Sprintf(`fetch("https://%s/",{headers:{Authorization:"Bearer %s"}})
+	script := fmt.Sprintf(`fetch("https://%s%s",{headers:{Authorization:"Bearer %s"}})
   .then(r=>r.text()).then(t=>process.stdout.write(t))
   .catch(e=>process.stdout.write(String(e&&e.cause||e)))`,
-		probeHost, broker.Placeholder(probeService))
+		probeHost, probePath, broker.Placeholder(probeService))
 	return r.run("node fetch", r.env(), "node", "-e", script)
 }
 
@@ -441,14 +445,14 @@ func (r *probeRig) probeGoDefault() probeResult {
 	src := fmt.Sprintf(`package main
 import ("fmt";"io";"net/http")
 func main(){
-  req,_ := http.NewRequest("GET","https://%s/",nil)
+  req,_ := http.NewRequest("GET","https://%s%s",nil)
   req.Header.Set("Authorization","Bearer %s")
   resp,err := http.DefaultClient.Do(req)
   if err != nil { fmt.Print(err); return }
   defer resp.Body.Close()
   b,_ := io.ReadAll(resp.Body)
   fmt.Print(string(b))
-}`, probeHost, broker.Placeholder(probeService))
+}`, probeHost, probePath, broker.Placeholder(probeService))
 	path := filepath.Join(r.dir, "probe_go")
 	if err := os.MkdirAll(path, 0o700); err != nil {
 		return probeResult{"go net/http", "failed", err.Error()}

@@ -50,9 +50,12 @@ type Service struct {
 	// obs is the durable audit, for rows the proxy does not write: decisions
 	// on a fronted server's direct tool calls.
 	obs audit.Observer
-	// ProxyAddr, proxyKey and caPath are what a `stk mcp serve` child needs to
-	// reach this broker. The key gates use of the proxy and unlocks no secret.
-	ProxyAddr, ProxyKey, CAPath string
+	// ProxyAddr and CAPath are what a `stk mcp serve` child needs to reach this broker.
+	ProxyAddr, CAPath string
+	// ServerProxyKey mints the proxy credential of one fronted server, good for that server's
+	// name only. It gates use of the proxy and unlocks no secret. The broker's own proxy key is
+	// never handed out here: it would let the child speak as the workspace.
+	ServerProxyKey func(server string) string
 }
 
 // config is the policy in force now.

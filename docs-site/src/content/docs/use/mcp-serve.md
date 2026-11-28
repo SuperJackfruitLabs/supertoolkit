@@ -103,9 +103,12 @@ rules: an allowed address is allowed on any port.
 The result is bound to the address the broker actually dials. A DNS change or
 redirect does not inherit an earlier decision; it earns a new one.
 
-The proxy learns which server a request is for from the proxy credential's user
-name, `stk+<server>`, which `stk mcp serve` gives its child. A request without
-one gets the workspace `egress`.
+The proxy learns which server a request is for from its proxy credential: the
+user name `stk+<server>` with that server's own password, which the broker mints
+for that one name and `stk mcp serve` gives its child. The name alone selects
+nothing: the proxy key, another server's password or none is refused with `407`,
+and so is a server that policy no longer declares. A request that names no
+server gets the workspace `egress`.
 
 ### A hostname allowlist: `hosts:`
 
@@ -149,9 +152,9 @@ intended boundary. The table tells you which promise each choice actually keeps.
 
 ## The local-commands socket
 
-A command can read its own `HTTP_PROXY`, so on the shared proxy it could rename
-itself `stk+fetch` and take fetch's wider egress. Sandboxed local commands get
-their own socket instead:
+A command can read its own `HTTP_PROXY`, and a credential handed to a command is
+one the command can read. Sandboxed local commands get their own socket instead,
+where the identity is the socket's and no credential is asked for:
 
 ```sh
 stk serve --local-commands-socket /run/stk/local-commands.sock --local-commands-mode 0660
