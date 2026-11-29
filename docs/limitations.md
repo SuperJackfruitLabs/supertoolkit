@@ -10,17 +10,32 @@ you must provide outside the broker.
 
 ---
 
-## The one failure mode that cannot be fixed
+## A client that ignores the proxy
 
 **A client that ignores proxy configuration entirely goes around the broker, and
-fails silently.**
+fails silently.** Whether that can be blocked depends on how the client is run:
 
-This is the only limitation on this page that is not recoverable by design. Such
-a client sends the worthless placeholder to the provider, gets a plausible 401
-back, and the error reads as a credential problem rather than a routing one. The
-Phase 0 spikes found two: a Go program that builds its own `http.Transport`
-without `ProxyFromEnvironment`, and Node's default `fetch` before
-`NODE_USE_ENV_PROXY` existed.
+- **Blocked:** a fronted MCP server run by `stk mcp serve` with `network: confined`,
+  on Linux only. A server that declares `egress:` and no `network:` gets
+  `confined` by default. It runs in its own network namespace with only
+  loopback, so a direct connection has no route. If the namespace cannot be
+  created, the server is not started. See
+  [A fronted server's own network](#a-fronted-servers-own-network-blocked-or-only-detected).
+- **Detected and stopped, not blocked:** a fronted server with `network: watched`
+  (also Linux only). The first direct connection happens; the server is then
+  stopped.
+- **Only detectable from outside:** everything else. That covers every `stk run`
+  child, a fronted server with `network: host`, a fronted server with no
+  `egress:` (it defaults to `host`), and every fronted server on macOS, where
+  `confined` and `watched` are refused at policy load and `network: host` must
+  be said explicitly.
+
+In those cases the bypass cannot be fixed inside the broker. Such a client sends
+the worthless placeholder to the provider, gets a plausible 401 back, and the
+error reads as a credential problem rather than a routing one. The Phase 0
+spikes found two: a Go program that builds its own `http.Transport` without
+`ProxyFromEnvironment`, and Node's default `fetch` before `NODE_USE_ENV_PROXY`
+existed.
 
 Nothing in a proxy can detect a client that never speaks to it. What can be done
 is detect it from outside, which is what `stk doctor --probe` is for:
