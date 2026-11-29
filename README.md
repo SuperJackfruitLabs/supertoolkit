@@ -53,9 +53,10 @@ wire at all.
 A client that ignores proxy configuration entirely goes around the broker and
 fails *silently*. On Linux, a fronted MCP server run by `stk mcp serve` with
 `network: confined` (the default for a server that declares `egress:`) cannot go
-around it: it has no route but the broker. Everywhere else, including every
-`stk run` child and every fronted server on macOS, the bypass is only
-detectable from outside, and detecting it is a command:
+around it: it has no route but the broker. With `network: watched` (also
+Linux only) a direct connection is detected and the server stopped. Everywhere
+else, including every `stk run` child and every fronted server on macOS, the
+bypass is only detectable from outside, and detecting it is a command:
 
 ```
 $ stk doctor --probe

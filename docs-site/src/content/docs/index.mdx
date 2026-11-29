@@ -88,9 +88,10 @@ one.
 
 On Linux, a fronted MCP server run by `stk mcp serve` with `network: confined`
 (the default for a server that declares `egress:`) is blocked from doing this:
-its only route is the broker. Everywhere else, including every `stk run` child
-and every fronted server on macOS, nothing inside a proxy can detect a client
-that never speaks to it. We can detect the bypass from outside, which is what `stk doctor --probe` is for. Run
+its only route is the broker. With `network: watched` (also Linux only) a
+direct connection is detected and the server stopped. Everywhere else,
+including every `stk run` child and every fronted server on macOS, nothing
+inside a proxy can detect a client that never speaks to it. We can detect the bypass from outside, which is what `stk doctor --probe` is for. Run
 it before trusting a new client. You will know whether the client is on the
 brokered path before a real credential depends on the answer. See
 [Limitations](/limitations/).
