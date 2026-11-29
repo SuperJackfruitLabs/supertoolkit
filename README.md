@@ -50,10 +50,12 @@ wire at all.
 ## Read this before trusting it
 
 **[docs/limitations.md](docs/limitations.md)** — what it does not do, and why.
-The one failure mode that cannot be fixed by design is a client that ignores
-proxy configuration entirely; it goes around the broker and fails *silently*.
-
-That is detectable from outside, and detecting it is a command:
+A client that ignores proxy configuration entirely goes around the broker and
+fails *silently*. On Linux, a fronted MCP server run by `stk mcp serve` with
+`network: confined` (the default for a server that declares `egress:`) cannot go
+around it: it has no route but the broker. Everywhere else, including every
+`stk run` child and every fronted server on macOS, the bypass is only
+detectable from outside, and detecting it is a command:
 
 ```
 $ stk doctor --probe

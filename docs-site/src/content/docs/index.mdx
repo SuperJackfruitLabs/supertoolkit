@@ -79,15 +79,18 @@ You still get the effect; the key never joins the conversation.
   </Card>
 </CardGrid>
 
-## The one failure mode that cannot be fixed
+## A client that ignores the proxy
 
 A client that ignores proxy configuration entirely goes around the broker, and
 **fails silently** — it sends the placeholder to the provider and gets a
 plausible 401 back, which reads as a credential problem rather than a routing
 one.
 
-Nothing inside a proxy can detect a client that never speaks to it. We can
-detect the bypass from outside, which is what `stk doctor --probe` is for. Run
+On Linux, a fronted MCP server run by `stk mcp serve` with `network: confined`
+(the default for a server that declares `egress:`) is blocked from doing this:
+its only route is the broker. Everywhere else, including every `stk run` child
+and every fronted server on macOS, nothing inside a proxy can detect a client
+that never speaks to it. We can detect the bypass from outside, which is what `stk doctor --probe` is for. Run
 it before trusting a new client. You will know whether the client is on the
 brokered path before a real credential depends on the answer. See
 [Limitations](/limitations/).
