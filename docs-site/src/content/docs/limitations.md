@@ -37,7 +37,8 @@ fails silently.** Whether that can be blocked depends on how the client is run:
   `confined` and `watched` are refused at policy load and `network: host` must
   be said explicitly.
 
-In those cases the bypass cannot be fixed inside the broker. Such a client sends
+For a client in that last group, the bypass cannot be fixed inside the broker,
+and nothing stops or records it. Such a client sends
 the worthless placeholder to the provider, gets a plausible 401 back, and the
 error reads as a credential problem rather than a routing one. The Phase 0
 spikes found two: a Go program that builds its own `http.Transport` without
