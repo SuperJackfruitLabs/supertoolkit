@@ -53,10 +53,9 @@ control-socket method, MCP tool, service and credential operation — and fails
 when one is not named on any page here. It also checks the counts the pages
 state (operations, services, MCP tools) against the catalogue.
 
-`undocumented-baseline.json` lists what is undocumented on purpose, today only
-the service key `scopes:`, which the policy file accepts and nothing reads. The
-baseline may only shrink: the check fails when an item in it is documented, or
-is no longer in the code, until it is taken out.
+`undocumented-baseline.json` lists what is undocumented on purpose. The baseline
+may only shrink: the check fails when an item in it is documented, or is no
+longer in the code, until it is taken out.
 
 `scripts/sync-docs.sh --check` fails when `limitations.md` or `measurements.md`
 is not what `docs/` generates.

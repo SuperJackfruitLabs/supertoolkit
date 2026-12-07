@@ -10,6 +10,7 @@ your repository, with no secrets inside it:
 workspace: default
 services:
   github:
+    scopes: [repo, read:org]
     capabilities:
       create_issue: approval     # the agent proposes, you decide
   x:
@@ -19,6 +20,10 @@ profiles:
   reader:                        # a profile narrows; it can never widen
     github: [get_user, list_repos]
 ```
+
+A non-empty `scopes` list overrides the catalogue scopes requested by that
+service's device grant. Omit it or use `scopes: []` to keep the catalogue
+defaults.
 
 ## Three answers
 

@@ -130,6 +130,9 @@ func (s *Service) NativeOnly() bool { return s.entry.NativeOnly }
 // the provider.
 func (s *Service) Device() catalog.Device {
 	d := s.entry.Device
+	if len(s.Scopes) > 0 {
+		d.Scopes = s.Scopes
+	}
 	if s.device.ClientID != "" {
 		d.ClientID = s.device.ClientID
 	}
