@@ -146,3 +146,34 @@ func TestConfiguredServiceScopesReachBrowserFlow(t *testing.T) {
 		t.Fatalf("OAuth2().Scopes = %v, want configured scopes %v", got, want)
 	}
 }
+
+func TestMissingOrEmptyServiceScopesKeepCatalogueDefaults(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		config string
+	}{
+		{"missing", "services:\n  github: {}\n  x: {}\n"},
+		{"empty", "services:\n  github:\n    scopes: []\n  x:\n    scopes: []\n"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg, err := Load(write(t, tc.config))
+			if err != nil {
+				t.Fatal(err)
+			}
+			github, ok := cfg.Service("github")
+			if !ok {
+				t.Fatal("github service missing")
+			}
+			if got, want := github.Device().Scopes, github.Entry().Device.Scopes; len(want) == 0 || !reflect.DeepEqual(got, want) {
+				t.Errorf("Device().Scopes = %v, want non-empty catalogue scopes %v", got, want)
+			}
+			x, ok := cfg.Service("x")
+			if !ok {
+				t.Fatal("x service missing")
+			}
+			if got, want := x.OAuth2().Scopes, x.Entry().OAuth2.Scopes; len(want) == 0 || !reflect.DeepEqual(got, want) {
+				t.Errorf("OAuth2().Scopes = %v, want non-empty catalogue scopes %v", got, want)
+			}
+		})
+	}
+}

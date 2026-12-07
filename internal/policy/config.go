@@ -151,6 +151,9 @@ func (s *Service) Device() catalog.Device {
 // Device does for the headless path.
 func (s *Service) OAuth2() catalog.OAuth2 {
 	o := s.entry.OAuth2
+	if len(s.Scopes) > 0 {
+		o.Scopes = s.Scopes
+	}
 	if s.oauth2.ClientID != "" {
 		o.ClientID = s.oauth2.ClientID
 	}

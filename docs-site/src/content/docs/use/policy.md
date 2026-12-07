@@ -22,8 +22,8 @@ profiles:
 ```
 
 A non-empty `scopes` list overrides the catalogue scopes requested by that
-service's device grant. Omit it or use `scopes: []` to keep the catalogue
-defaults.
+service's device grant and browser sign-in. Omit it or use `scopes: []` to keep
+the catalogue defaults.
 
 ## Three answers
 
