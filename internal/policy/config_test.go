@@ -3,6 +3,7 @@ package policy
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -107,5 +108,23 @@ services:
 	}
 	if len(hosts) != 1 {
 		t.Fatalf("InterceptHosts() = %v, want exactly the configured service's host", hosts)
+	}
+}
+
+func TestConfiguredServiceScopesReachDeviceFlow(t *testing.T) {
+	cfg, err := Load(write(t, `services:
+  github:
+    scopes: [sentinel:configured]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, ok := cfg.Service("github")
+	if !ok {
+		t.Fatal("github service missing")
+	}
+	want := []string{"sentinel:configured"}
+	if got := svc.Device().Scopes; !reflect.DeepEqual(got, want) {
+		t.Fatalf("Device().Scopes = %v, want configured scopes %v", got, want)
 	}
 }
