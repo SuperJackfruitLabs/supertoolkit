@@ -128,3 +128,21 @@ func TestConfiguredServiceScopesReachDeviceFlow(t *testing.T) {
 		t.Fatalf("Device().Scopes = %v, want configured scopes %v", got, want)
 	}
 }
+
+func TestConfiguredServiceScopesReachBrowserFlow(t *testing.T) {
+	cfg, err := Load(write(t, `services:
+  x:
+    scopes: [sentinel:configured]
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc, ok := cfg.Service("x")
+	if !ok {
+		t.Fatal("x service missing")
+	}
+	want := []string{"sentinel:configured"}
+	if got := svc.OAuth2().Scopes; !reflect.DeepEqual(got, want) {
+		t.Fatalf("OAuth2().Scopes = %v, want configured scopes %v", got, want)
+	}
+}
