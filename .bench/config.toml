@@ -1,0 +1,36 @@
+# How SuperBench prepares a workspace of this repository (README, "Working on it").
+#
+# Hooks only, and no [caches] table: a workspace whose files belong to its own
+# account refuses explicit cache settings and lockfile-driven setup. Every
+# output lands in a path .gitignore already ignores (Go's module cache under
+# HOME, .bin/, docs-site/node_modules/), so a prepared checkout stays clean.
+#
+# Prepared: the Go module, the pinned golangci-lint the lint ratchet requires,
+# and docs-site, whose build is the one JavaScript check every pull request
+# runs. landing/ (built only when it changes) and web/ (not built in CI; its
+# output is committed under internal/webui/build) are installed by hand when a
+# change needs them.
+
+[setup]
+# The version scripts/lint-go requires; it refuses any other.
+once = '''
+GOBIN="$PWD/.bin" go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.15.0
+'''
+
+# Before every handoff, so a new go.sum or docs-site lockfile on main is
+# installed. Offline, Go reads only its module cache and npm only its own.
+each = '''
+if [ "$BENCH_SETUP_OFFLINE" = 1 ]; then
+  export GOPROXY=off
+  npm_offline=--offline
+else
+  npm_offline=
+fi
+go mod download
+cd docs-site
+lock=$(sha256sum package-lock.json)
+if [ "$(cat node_modules/.bench-lock 2>/dev/null)" != "$lock" ]; then
+  npm ci --no-audit --no-fund $npm_offline
+  printf '%s\n' "$lock" > node_modules/.bench-lock
+fi
+'''

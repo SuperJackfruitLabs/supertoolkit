@@ -528,6 +528,17 @@ place, and refuses on a mismatch. Or build from source:
 go build -o stk ./cmd/stk
 ```
 
+## Working on it
+
+[`.bench/config.toml`](.bench/config.toml) is how SuperBench prepares a workspace of this
+repository. It downloads the Go module, installs the pinned golangci-lint into `.bin/` (what
+`go run ./scripts/lint-go` requires), and runs `npm ci` in `docs-site/`, whose build every pull
+request's CI runs. It does not install `landing/` (built only when it changes) or `web/` (its
+build is committed under `internal/webui/build`): run `npm ci` or `pnpm install` there when a
+change needs them. Everything it writes is already ignored by `.gitignore`. The checks to run
+before pushing are in [`docs/code-quality.md`](docs/code-quality.md) and
+`.forgejo/workflows/ci.yml`.
+
 ## Licence
 
 MIT.
