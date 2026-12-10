@@ -7,6 +7,14 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
 
 ## Unreleased
 
+- A broker that is still running when its certificate authority expires now closes each
+  connection it would have opened, and its log says why: when the authority expired, and that
+  the broker must be restarted to create a new one, which clients must then trust again. Until
+  now it went on presenting certificates signed by the expired authority, so every client failed
+  with `certificate has expired` and the broker said nothing. The authority lasts a year, and a
+  broker started in its last day already replaces it. Connections the broker passes through
+  unopened are not affected.
+
 - A fronted server's egress identity is now bound to a credential of its own. The proxy took the
   identity from the user name alone (`stk+<server>`) and accepted the one proxy key for every
   name, so a client could pick whose `egress:` decided its requests. The broker now mints a
