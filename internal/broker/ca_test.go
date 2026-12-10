@@ -6,6 +6,7 @@ import (
 	"encoding/pem"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -183,5 +184,39 @@ func TestALeafNearingExpiryIsReminted(t *testing.T) {
 	}
 	if !ca.now().Before(later.Leaf.NotAfter.Add(-leafRenewWithin)) {
 		t.Fatalf("re-minted leaf expires %v, too soon after %v", later.Leaf.NotAfter, ca.now())
+	}
+}
+
+// An authority that expires while the broker is running must neither mint a
+// new leaf nor return one cached while the authority was still valid. Doing
+// either leaves clients with a certificate chain that cannot verify.
+func TestAnExpiredCACannotMintOrReturnLeaves(t *testing.T) {
+	ca, err := NewCA("test CA", 30*24*time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ca.now = func() time.Time { return ca.cert.NotAfter.Add(-2 * time.Hour) }
+	if _, err := ca.leafFor("cached.example.test"); err != nil {
+		t.Fatalf("cache a leaf before the authority expires: %v", err)
+	}
+
+	ca.now = func() time.Time { return ca.cert.NotAfter.Add(time.Second) }
+	for _, host := range []string{"new.example.test", "cached.example.test"} {
+		t.Run(host, func(t *testing.T) {
+			leaf, err := ca.leafFor(host)
+			if err == nil {
+				t.Fatalf("leafFor(%q) returned leaf %v after authority expired at %s; want an error", host, leaf.Leaf.SerialNumber, ca.cert.NotAfter.Format(time.RFC3339))
+			}
+			if leaf != nil {
+				t.Errorf("leafFor(%q) returned a leaf with its error", host)
+			}
+			message := strings.ToLower(err.Error())
+			for _, want := range []string{ca.cert.NotAfter.Format(time.RFC3339), "restart", "trust"} {
+				if !strings.Contains(message, strings.ToLower(want)) {
+					t.Errorf("leafFor(%q) error %q does not mention %q", host, err, want)
+				}
+			}
+		})
 	}
 }
