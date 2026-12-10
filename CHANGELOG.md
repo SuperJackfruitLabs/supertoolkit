@@ -7,6 +7,8 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
 
 ## Unreleased
 
+## v0.0.11 — 2026-12-10
+
 - A broker that is still running when its certificate authority expires now closes each
   connection it would have opened, and its log says why: when the authority expired, and that
   the broker must be restarted to create a new one, which clients must then trust again. Until
