@@ -195,6 +195,9 @@ func (c *CA) leafFor(host string) (*tls.Certificate, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	now := c.clock()
+	if now.After(c.cert.NotAfter) {
+		return nil, fmt.Errorf("certificate authority expired at %s; restart the broker to create a new authority that clients must trust again", c.cert.NotAfter.Format(time.RFC3339))
+	}
 	if l, ok := c.leafs[host]; ok && now.Before(l.Leaf.NotAfter.Add(-leafRenewWithin)) {
 		return l, nil
 	}
