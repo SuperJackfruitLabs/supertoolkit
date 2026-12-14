@@ -39,6 +39,10 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
   version of the grants that decided it (`policy_version`) in `stk audit --json` and the ledger.
   Other rows leave both keys out, so older rows and readers are unaffected.
 
+- `stk run --principal prn_… -- <command>` and `stk env --principal prn_…` give one agent's
+  environment: a service governed by grants gets that agent's placeholder, every other service its
+  plain one. Both refuse a principal the `access:` block does not list.
+
 ## v0.0.11 — 2026-12-10
 
 - A broker that is still running when its certificate authority expires now closes each

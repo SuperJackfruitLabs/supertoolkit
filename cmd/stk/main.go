@@ -43,11 +43,14 @@ func usage() {
                               connect via OAuth 2.0 authorization code + PKCE
   stk handover key|seal|open  move a credential to a broker that has no browser
   stk run -- <command>        run a command with the broker in front of it
+  stk run --principal <id> -- <command>
+                              the same, as one agent of a service governed by grants
   stk serve                   run the broker daemon on a Unix socket
   stk serve --proxy-listen <loopback host:port>
                               also keep the egress proxy on a fixed port, key required
   stk reload [--json]         re-read supertoolkit.yaml into the running serve (also SIGHUP)
-  stk env [--json]            print the proxy URL, CA and placeholders for that proxy
+  stk env [--json] [--principal <id>]
+                              print the proxy URL, CA and placeholders for that proxy
   stk mcp [--profile <p>]     speak MCP on stdio, four meta-tools
   stk mcp serve <server> [--profile <p>] [--socket <path>] [--standalone]
                               serve one fronted MCP server's own tools, each call

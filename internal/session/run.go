@@ -43,6 +43,9 @@ type Options struct {
 	Key string
 	// Live, when set, is the shared policy holder (stk serve).
 	Live *livepolicy.Config
+	// Principal, when set, is the one agent the child acts for: services
+	// governed by grants get that agent's placeholder (`stk run --principal`).
+	Principal string
 }
 
 // Start brings up a broker on a loopback port.
@@ -112,7 +115,7 @@ func StartWith(cfg *policy.Config, store *credential.Store, dir string, o Option
 	if o.Key != "" {
 		proxy = broker.ProxyURL(ln.Addr().String(), o.Key)
 	}
-	env := ChildEnv(cfg, proxy, caPath)
+	env := ChildEnvAs(broker.OSEnv(), cfg, proxy, caPath, o.Principal)
 	forServer := func(name string) []string {
 		srv, ok := live.Config().Server(name)
 		if !ok {
@@ -137,6 +140,13 @@ func ChildEnv(cfg *policy.Config, proxyURL, caPath string) []string {
 // ChildEnvFrom is childEnv over a chosen base. `stk env` passes nil so that it
 // prints only what the broker sets, not the parent's environment.
 func ChildEnvFrom(base []string, cfg *policy.Config, proxyURL, caPath string) []string {
+	return ChildEnvAs(base, cfg, proxyURL, caPath, "")
+}
+
+// ChildEnvAs is ChildEnvFrom for one agent: a service governed by grants gets
+// principal's placeholder (stk:ref:<service>:v1:<principal>), every other
+// service its plain one. An empty principal is ChildEnvFrom.
+func ChildEnvAs(base []string, cfg *policy.Config, proxyURL, caPath, principal string) []string {
 	placeholders := map[string]string{}
 	for _, name := range cfg.Services() {
 		svc, _ := cfg.Service(name)
@@ -145,6 +155,9 @@ func ChildEnvFrom(base []string, cfg *policy.Config, proxyURL, caPath string) []
 		}
 		if v := svc.Entry().EnvVar; v != "" {
 			placeholders[v] = broker.Placeholder(name)
+			if svc.System() != "" {
+				placeholders[v] = broker.PlaceholderFor(name, principal)
+			}
 		}
 	}
 	for _, name := range cfg.Servers() {
@@ -157,17 +170,29 @@ func ChildEnvFrom(base []string, cfg *policy.Config, proxyURL, caPath string) []
 }
 
 func Command(args []string) error {
+	principal := ""
+	if len(args) > 0 && args[0] == localstate.PrincipalFlag {
+		if len(args) < 2 {
+			return fmt.Errorf("%s takes one principal id (prn_ and 20 lowercase hex digits)", localstate.PrincipalFlag)
+		}
+		principal, args = args[1], args[2:]
+	}
 	if len(args) > 0 && args[0] == "--" {
 		args = args[1:]
 	}
 	if len(args) == 0 {
-		return fmt.Errorf("usage: stk run -- <command> [args...]")
+		return fmt.Errorf("usage: stk run [--principal <id>] -- <command> [args...]")
 	}
 	cfg, store, dir, err := localstate.LoadForRun()
 	if err != nil {
 		return err
 	}
-	sess, err := Start(cfg, store, dir)
+	if principal != "" {
+		if err := localstate.CheckPrincipal(cfg, principal); err != nil {
+			return err
+		}
+	}
+	sess, err := StartWith(cfg, store, dir, Options{Principal: principal})
 	if err != nil {
 		return err
 	}

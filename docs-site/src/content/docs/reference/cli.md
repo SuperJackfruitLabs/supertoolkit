@@ -35,6 +35,7 @@ effect.
 | Command | |
 |---|---|
 | `stk run -- <command>` | run a command with a broker in front of it ([From an agent](/use/from-an-agent/)) |
+| `stk run --principal <prn_…> -- <command>` | the same, as one agent: a service governed by grants gets that agent's placeholder (`stk:ref:<service>:v1:<principal>`), every other service its plain one ([Services](/use/services/#one-placeholder-per-agent)) |
 | `stk mcp [--profile <p>]` | MCP on stdio, the four meta-tools. `-p` is `--profile` |
 | `stk mcp install claude-code\|cursor` | print the client configuration; no secret in it |
 | `stk mcp serve <server> [--profile <p>] [--socket <path>] [--standalone]` | serve one fronted server's own tools ([Fronted servers](/use/mcp-serve/)) |
@@ -55,7 +56,7 @@ broker and one live policy.
 | `stk serve` | the broker daemon, with `--proxy-listen`, `--allow-uid`, `--operator-uid`, `--socket-mode`, `--local-commands-socket`, `--local-commands-mode` ([Run as a service](/run/serve/)) |
 | `stk install --user <name>` | run stk as its own OS user under systemd (Linux), with `--group`, `--state-dir`, `--runtime-dir`, `--config`, `--agent-uid`, `--operator-uid`, `--proxy-port`, `--unit-name`, `--dry-run` |
 | `stk reload [--json]` | re-read `supertoolkit.yaml` into the running `stk serve` (or send it `SIGHUP`) |
-| `stk env [--json]` | print the proxy URL, CA and placeholders for the fixed proxy |
+| `stk env [--json] [--principal <prn_…>]` | print the proxy URL, CA and placeholders for the fixed proxy; with `--principal`, one agent's placeholders, as `stk run --principal` |
 
 ## Check it
 

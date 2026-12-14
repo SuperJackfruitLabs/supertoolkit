@@ -88,19 +88,31 @@ func Command(args []string) error { return runEnv(os.Stdout, os.Stderr, args) }
 // credential — the variables carry placeholders, built by the same
 // broker.ChildEnv a child of `stk run` gets, over an empty base so only the
 // broker's own settings appear and the parent environment does not.
+//
+// With --principal the variables are one agent's: a service governed by grants
+// gets that agent's placeholder, every other service its plain one.
 func runEnv(out, errw io.Writer, args []string) error {
+	args, principal, err := localstate.CutPrincipal(args)
+	if err != nil {
+		return err
+	}
 	asJSON := false
 	for _, a := range args {
 		switch a {
 		case "--json":
 			asJSON = true
 		default:
-			return fmt.Errorf("env: unknown argument %q (usage: stk env [--json])", a)
+			return fmt.Errorf("env: unknown argument %q (usage: stk env [--json] [--principal <id>])", a)
 		}
 	}
 	cfg, err := policy.Load(localstate.ConfigPath())
 	if err != nil {
 		return fmt.Errorf("%w — run `stk init` first", err)
+	}
+	if principal != "" {
+		if err := localstate.CheckPrincipal(cfg, principal); err != nil {
+			return err
+		}
 	}
 	dir, err := localstate.Home()
 	if err != nil {
@@ -138,7 +150,7 @@ func runEnv(out, errw io.Writer, args []string) error {
 	}
 	proxyURL := broker.ProxyURL(addr, key)
 	vars := map[string]string{}
-	for _, kv := range session.ChildEnvFrom(nil, cfg, proxyURL, caPath) {
+	for _, kv := range session.ChildEnvAs(nil, cfg, proxyURL, caPath, principal) {
 		k, v, _ := strings.Cut(kv, "=")
 		vars[k] = v
 	}

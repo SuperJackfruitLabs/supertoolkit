@@ -222,3 +222,30 @@ func liveBroker(t *testing.T, dir, key string) *session.Session {
 	t.Cleanup(sess.Stop)
 	return sess
 }
+
+func TestEnvPrincipalGivesOneAgentsPlaceholders(t *testing.T) {
+	const agent = "prn_0123456789abcdef0123"
+	envRig(t, "workspace: test\naccess:\n  accounts: https://accounts.example.test\n  principals: ["+agent+"]\n"+
+		"services:\n  github:\n    scopes: []\n  forge-main:\n    kind: forge\n    provider: forgejo\n    host: forge.example.test\n"+
+		"    env_var: FORGEJO_TOKEN\n    system: forge\n    preset: read\n")
+	var out, errb bytes.Buffer
+	if err := runEnv(&out, &errb, []string{"--principal", agent, "--json"}); err != nil {
+		t.Fatal(err)
+	}
+	var got struct{ Env map[string]string }
+	if err := json.Unmarshal(out.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Env["FORGEJO_TOKEN"] != broker.PlaceholderFor("forge-main", agent) || got.Env["GH_TOKEN"] != broker.Placeholder("github") {
+		t.Fatalf("env = %v", got.Env)
+	}
+	if strings.Contains(out.String()+errb.String(), envSecret) {
+		t.Fatal("the service credential appeared in stk env output")
+	}
+	for _, args := range [][]string{{"--principal", "prn_ffffffffffffffffffff"}, {"--principal"}, {"--principal", "prn_x"}} {
+		out.Reset()
+		if err := runEnv(&out, &errb, args); err == nil {
+			t.Fatalf("runEnv(%v) accepted", args)
+		}
+	}
+}
