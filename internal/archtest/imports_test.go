@@ -22,7 +22,7 @@ const modulePath = "github.com/SuperJackfruitLabs/supertoolkit"
 // highest package it imports.
 var layers = [][]string{
 	// Leaves: they import nothing else in the module.
-	{"approval", "catalog", "daemon", "deviceflow", "egress", "install", "isolation", "ledger",
+	{"access", "approval", "catalog", "daemon", "deviceflow", "egress", "install", "isolation", "ledger",
 		"managedmcp", "mcphost", "netjail", "notify", "oauth2flow", "rules", "treatytest"},
 	// Over the catalogue: the credential operations, policy, and provider verification.
 	{"credential", "policy", "verify"},

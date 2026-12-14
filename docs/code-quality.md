@@ -40,6 +40,7 @@ per seam:
 | `proxyenv` | `stk env` |
 | `uicmd` | `stk ui` |
 | `clitest` | fixtures the command packages' tests share; only tests import it |
+| `access` | the grant model: what accounts says each agent may do on forge and GitHub, its parsing, and the one matching rule (leaf; no I/O) |
 | `treatytest` | the contract tests' reader for treaty's documents and cases vendored under `testdata/treaty/` (`treaty.json`); only tests import it |
 
 The packages below them are unchanged: `broker` (the egress proxy),
