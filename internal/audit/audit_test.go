@@ -248,3 +248,23 @@ func TestObserveCarriesThePrincipalAndPolicyVersion(t *testing.T) {
 		t.Errorf("ungoverned entry = %+v", es[0])
 	}
 }
+
+// A permitted governed request keeps the local rule that allowed it beside the grants' decision.
+func TestObserveKeepsTheLocalRuleBesideTheAccessRule(t *testing.T) {
+	obs, dir := auditRig(t)
+	rec := clitest.DeniedRecord("preset:maintain#3")
+	rec.Status = "200 OK"
+	rec.Principal, rec.PolicyVersion, rec.AccessRule = "prn_0123456789abcdef0123", 7, "access:post:engineering"
+	obs.Observe(rec)
+	obs.Observe(clitest.DeniedRecord("preset:issues#2"))
+	es := clitest.ReadLedger(t, dir)
+	if len(es) != 2 {
+		t.Fatalf("entries = %d", len(es))
+	}
+	if es[1].Rule != "preset:maintain#3" || es[1].AccessRule != "access:post:engineering" {
+		t.Errorf("governed entry = %+v, want the local rule and the access rule", es[1])
+	}
+	if es[0].AccessRule != "" {
+		t.Errorf("ungoverned entry = %+v", es[0])
+	}
+}

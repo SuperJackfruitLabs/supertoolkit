@@ -60,7 +60,8 @@ type Record struct {
 	Injected string
 	AuthzFP  string
 	Status   string
-	// Rule names the rule that denied the request, if one did.
+	// Rule names the rule that decided the request: the local rule that denied or allowed it, or,
+	// on a service governed by grants, the access rule that refused it.
 	Rule string
 	// Labels are the service's operator-set audit labels, from the same
 	// policy snapshot that decided the request.
@@ -76,6 +77,9 @@ type Record struct {
 	// and PolicyVersion the version of the grants that decided it.
 	Principal     string
 	PolicyVersion int
+	// AccessRule is the grants' decision (access:<source>, access:identity or the refusal's id)
+	// for a request the local rules allowed on a governed service; Rule keeps the local rule.
+	AccessRule string
 }
 
 // Record kinds.
@@ -697,6 +701,10 @@ See docs/limitations.md.
 	// credential is read for any other.
 	principal, governed := "", svc.System() != ""
 	if governed {
+		if d, sudo := accessSudo(r); sudo {
+			b.refuse(w, rec, d.Rule, d.Reason)
+			return
+		}
 		p, d, ok := b.accessIdentify(r, svc)
 		principal, rec.Principal, rec.PolicyVersion = p, p, d.PolicyVersion
 		if !ok {
@@ -711,7 +719,8 @@ See docs/limitations.md.
 	} else {
 		id, reason, allowed = decideBuiltin(r, svc, snap.catalogHost(svc, host))
 	}
-	// The rule that allowed a request is evidence too, not only a denial's.
+	// The rule that allowed a request is evidence too, not only a denial's. On a governed service
+	// it stays beside the grants' decision (AccessRule), unless the grants refuse.
 	rec.Rule = id
 	if !allowed {
 		b.refuse(w, rec, id, reason)
@@ -720,7 +729,7 @@ See docs/limitations.md.
 	// Then the agent's grants, which can only narrow what the local rules allowed.
 	if governed {
 		d := b.accessDecide(r, svc, principal)
-		rec.Rule, rec.PolicyVersion = d.Rule, d.PolicyVersion
+		rec.AccessRule, rec.PolicyVersion = d.Rule, d.PolicyVersion
 		if !d.Allow {
 			b.refuse(w, rec, d.Rule, d.Reason)
 			return

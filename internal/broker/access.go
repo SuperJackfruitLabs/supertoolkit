@@ -2,7 +2,6 @@ package broker
 
 import (
 	"net/http"
-	"strings"
 
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/access"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/policy"
@@ -28,7 +27,20 @@ const (
 	RuleAccessNoPrincipal   = "access:no-principal"
 	RuleAccessUnknown       = "access:unknown-principal"
 	RuleAccessNoVerb        = "access:no-verb"
+	RuleAccessSudo          = "access:sudo"
 )
+
+// accessSudo refuses a request to a governed service that asks the forge to act as another user
+// (Forgejo's and Gitea's Sudo header): the grants decide for the agent in the placeholder, and a
+// credential that may act as anyone would carry the request out as someone else. Header names
+// are canonicalised, so every spelling of Sudo is caught.
+func accessSudo(r *http.Request) (access.Decision, bool) {
+	if _, ok := r.Header["Sudo"]; !ok {
+		return access.Decision{}, false
+	}
+	return access.Decision{Rule: RuleAccessSudo,
+		Reason: "a Sudo header asks the forge to act as another user, which no grant allows"}, true
+}
 
 // accessIdentify runs first for a service governed by grants, before the local rules and before
 // any credential is read: the decider must be wired, the placeholder must name an agent of this
@@ -40,7 +52,14 @@ func (b *Broker) accessIdentify(r *http.Request, svc *policy.Service) (string, a
 			Reason: "this service is governed by grants and the broker has no grants to decide with"}, false
 	}
 	service, principal, ok := ParsePlaceholder(r.Header.Get("Authorization"))
-	if !ok || service != svc.Name || principal == "" {
+	if ok && service != svc.Name {
+		return "", access.Decision{
+			Rule:          RuleAccessNoPrincipal,
+			Reason:        "the placeholder is for another service: use this service's, which `stk run --principal` or `stk env --principal` gives",
+			PolicyVersion: b.access.Identity("").PolicyVersion,
+		}, false
+	}
+	if !ok || principal == "" {
 		return "", access.Decision{
 			Rule:          RuleAccessNoPrincipal,
 			Reason:        "the placeholder names no agent: use the one `stk run --principal` or `stk env --principal` gives",
@@ -56,29 +75,17 @@ func (b *Broker) accessIdentify(r *http.Request, svc *policy.Service) (string, a
 }
 
 // accessDecide runs after the local rules allowed the request: grants never widen them. A
-// repository request is decided by the agent's grants for its verb; a GET or HEAD inside the API
-// prefix that names no repository (GET /user) only needs an active agent; anything else has no
-// verb and is refused.
+// repository request is decided by the agent's grants for its verb; one of the identity reads
+// (rules.ForgeIdentity: GET /user, GET /version) only needs an active agent; anything else names
+// no repository a grant could bound, so it has no verb and is refused.
 func (b *Broker) accessDecide(r *http.Request, svc *policy.Service, principal string) access.Decision {
 	escaped := r.URL.EscapedPath()
 	if repo, verb, ok := rules.ForgeVerb(svc.APIPrefix(), r.Method, escaped); ok {
 		return b.access.Decide(principal, svc.System(), repo, access.Verb(verb))
 	}
-	if (r.Method == http.MethodGet || r.Method == http.MethodHead) && identityPath(svc.APIPrefix(), escaped) {
+	if rules.ForgeIdentity(svc.APIPrefix(), r.Method, escaped) {
 		return b.access.Identity(principal)
 	}
 	return access.Decision{Rule: RuleAccessNoVerb, Reason: "no grant can decide this request: it names no repository verb",
 		PolicyVersion: b.access.Identity(principal).PolicyVersion}
-}
-
-// identityPath reports whether a repository-less read may be decided by identity alone: inside the
-// API prefix, normalised, and not git's smart HTTP discovery, which names a repository in a shape
-// ForgeVerb does not read and would otherwise pass unbound by any grant.
-func identityPath(prefix, escaped string) bool {
-	full, err := rules.NormalizePath(escaped)
-	if err != nil {
-		return false
-	}
-	p, in := rules.StripPrefix(prefix, full)
-	return in && !strings.HasSuffix(strings.ToLower(p), "/info/refs")
 }

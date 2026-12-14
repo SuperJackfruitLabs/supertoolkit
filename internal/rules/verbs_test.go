@@ -71,3 +71,31 @@ func TestForgeVerbCoversPresets(t *testing.T) {
 		}
 	}
 }
+
+func TestForgeIdentityIsAnExplicitList(t *testing.T) {
+	rows := []struct {
+		prefix, method, path string
+		want                 bool
+	}{
+		{"/api/v1", "GET", "/api/v1/user", true},
+		{"/api/v1", "HEAD", "/api/v1/user", true},
+		{"/api/v1", "GET", "/api/v1/version", true},
+		{"", "GET", "/user", true},
+		{"/api/v1", "POST", "/api/v1/user", false},
+		{"/api/v1", "GET", "/user", false},
+		{"/api/v1", "GET", "/api/v1/user/repos", false},
+		{"/api/v1", "GET", "/api/v1/users/someone", false},
+		{"/api/v1", "GET", "/api/v1/repos/search", false},
+		{"/api/v1", "GET", "/api/v1/orgs/acme/repos", false},
+		{"/api/v1", "GET", "/api/v1/repositories/1", false},
+		{"/api/v1", "GET", "/api/v1/notifications", false},
+		{"", "GET", "/search/code", false},
+		{"", "GET", "/acme/web.git/info/refs", false},
+		{"/api/v1", "GET", "/api/v1/%2e%2e/user", false},
+	}
+	for _, r := range rows {
+		if got := ForgeIdentity(r.prefix, r.method, r.path); got != r.want {
+			t.Errorf("ForgeIdentity(%q, %s, %q) = %v, want %v", r.prefix, r.method, r.path, got, r.want)
+		}
+	}
+}

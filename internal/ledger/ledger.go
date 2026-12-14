@@ -46,7 +46,8 @@ type Entry struct {
 	// the name of the operation that replaced it.
 	Credential string `json:"credential,omitempty"`
 	Outcome    string `json:"outcome,omitempty"`
-	// Rule is the id of the rule that denied the request, when one did.
+	// Rule is the id of the rule that decided the request: the local rule that denied or allowed
+	// it, or the access rule that refused a governed request.
 	Rule string `json:"rule,omitempty"`
 	// Labels are the operator-set labels of the service (station, principal,
 	// grant), copied onto every row for it.
@@ -58,6 +59,9 @@ type Entry struct {
 	// left out of every other row, so older readers see the shape they knew.
 	Principal     string `json:"principal,omitempty"`
 	PolicyVersion int    `json:"policy_version,omitempty"`
+	// AccessRule is the grants' decision on a governed request the local rules allowed, beside
+	// the local Rule; left out of every other row.
+	AccessRule string `json:"access_rule,omitempty"`
 }
 
 // Ledger appends effects to a file and reads them back.

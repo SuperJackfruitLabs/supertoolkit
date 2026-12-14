@@ -41,8 +41,8 @@ var accessGrants = fmt.Sprintf(`{"policyVersion":7,"generatedAt":"2026-12-14T10:
 {"principal":%q,"status":"active","accounts":{},"grants":[{"system":"forge","resource":"acme/*","verbs":["read"],"expiresAt":null,"source":"post:readers"}]}]}`,
 	prnOwn, prnShared, prnRead)
 
-// governedPolicy is a governed forge (preset maintain, plus a DELETE rule so a request with no verb
-// passes the local rules) beside an ordinary forge on another host.
+// governedPolicy is a governed forge (preset maintain, plus a DELETE rule and five repository-less
+// reads so a request with no verb passes the local rules) beside an ordinary forge on another host.
 func governedPolicy(accounts, preset string) string {
 	return `workspace: test
 access:
@@ -59,6 +59,11 @@ services:
     preset: ` + preset + `
     rules:
       - allow: "DELETE /repos/{owner}/{repo}"
+      - allow: "GET /repos/search"
+      - allow: "GET /orgs/{org}/repos"
+      - allow: "GET /repositories/{id}"
+      - allow: "GET /notifications"
+      - allow: "GET /{owner}/{repo}/info/refs"
   plain:
     kind: forge
     provider: forgejo
@@ -187,8 +192,17 @@ func newAccessRig(t *testing.T, preset string, withAccess bool) *accessRig {
 // send makes one request with authorization "Bearer <placeholder>" and returns status and body.
 func (r *accessRig) send(t *testing.T, method, host, path, placeholder string) (int, string) {
 	t.Helper()
+	return r.sendWith(t, method, host, path, placeholder, nil)
+}
+
+// sendWith is send with extra request headers.
+func (r *accessRig) sendWith(t *testing.T, method, host, path, placeholder string, extra map[string]string) (int, string) {
+	t.Helper()
 	req, _ := http.NewRequestWithContext(context.Background(), method, "https://"+host+path, strings.NewReader(""))
 	req.Header.Set("Authorization", "Bearer "+placeholder)
+	for k, v := range extra {
+		req.Header[k] = []string{v}
+	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := r.client.Do(req)
 	if err != nil {
@@ -239,8 +253,12 @@ func TestGovernedForwardsWithThePrincipalsOwnCredential(t *testing.T) {
 		t.Fatalf("secret source calls = %v, want one for forge as %s", calls, prnOwn)
 	}
 	rec := r.lastRecord(t)
-	if rec.Principal != prnOwn || rec.PolicyVersion != 7 || rec.Rule != "access:post:engineering" {
+	if rec.Principal != prnOwn || rec.PolicyVersion != 7 || rec.AccessRule != "access:post:engineering" {
 		t.Fatalf("record = %+v, want principal %s, policy version 7 and the access rule", rec, prnOwn)
+	}
+	// The local rule that allowed it stays beside the access decision.
+	if rec.Rule == "" || strings.HasPrefix(rec.Rule, "access:") {
+		t.Fatalf("record rule = %q, want the local rule that allowed the request", rec.Rule)
 	}
 	for _, v := range []string{rec.Status, rec.AuthzFP, rec.Injected, rec.Rule, rec.Path} {
 		if strings.Contains(v, ownFake) {
@@ -282,6 +300,15 @@ func TestGovernedRefusesAMalformedOrForeignPlaceholder(t *testing.T) {
 			st, body := r.send(t, "GET", "forge.example.test", "/api/v1/repos/acme/web", ph)
 			r.refused(t, st, body, "access:no-principal")
 		})
+	}
+}
+
+func TestGovernedNamesAPlaceholderForAnotherService(t *testing.T) {
+	r := newAccessRig(t, "maintain", true)
+	st, body := r.send(t, "GET", "forge.example.test", "/api/v1/repos/acme/web", PlaceholderFor("plain", prnOwn))
+	r.refused(t, st, body, "access:no-principal")
+	if !strings.Contains(body, "another service") || strings.Contains(body, "names no agent") {
+		t.Fatalf("body = %q, want it to say the placeholder is for another service", body)
 	}
 }
 
@@ -337,13 +364,56 @@ func TestGovernedIdentityRequest(t *testing.T) {
 	if st != 200 {
 		t.Fatalf("GET /user = %d %q, want 200", st, body)
 	}
-	if rec := r.lastRecord(t); rec.Rule != "access:identity" || rec.Principal != prnShared {
-		t.Fatalf("record = %+v", rec)
+	if rec := r.lastRecord(t); rec.AccessRule != "access:identity" || rec.Principal != prnShared ||
+		rec.Rule == "" || strings.HasPrefix(rec.Rule, "access:") {
+		t.Fatalf("record = %+v, want access:identity beside the local rule", rec)
 	}
 
 	r = newAccessRig(t, "maintain", true)
 	st, body = r.send(t, "GET", "forge.example.test", "/api/v1/user", PlaceholderFor("forge", prnStranger))
 	r.refused(t, st, body, "access:unknown-principal")
+}
+
+// A repository-less request is decided by identity only on the explicit list: anything else could
+// read across repositories, so it has no verb even when an operator rule allows it locally.
+func TestGovernedRepositoryLessReadsBeyondIdentityAreRefused(t *testing.T) {
+	for _, path := range []string{
+		"/api/v1/repos/search", "/api/v1/orgs/acme/repos", "/api/v1/repositories/1", "/api/v1/notifications",
+	} {
+		t.Run(path, func(t *testing.T) {
+			r := newAccessRig(t, "maintain", true)
+			st, body := r.send(t, "GET", "forge.example.test", path, PlaceholderFor("forge", prnOwn))
+			r.refused(t, st, body, "access:no-verb")
+			if rec := r.lastRecord(t); rec.AccessRule != "access:no-verb" {
+				t.Fatalf("record = %+v, want the access rule kept", rec)
+			}
+		})
+	}
+	// Git's smart HTTP discovery names a repository in a shape no verb reads: never identity, even
+	// inside the API prefix with a local rule that allows it.
+	r := newAccessRig(t, "maintain", true)
+	st, body := r.send(t, "GET", "forge.example.test", "/api/v1/acme/web.git/info/refs", PlaceholderFor("forge", prnOwn))
+	r.refused(t, st, body, "access:no-verb")
+}
+
+// Forgejo and Gitea act as another user on a Sudo header; a governed service refuses it before
+// any credential is read, whatever the case of the header name.
+func TestGovernedRefusesSudo(t *testing.T) {
+	for _, name := range []string{"Sudo", "sudo", "SUDO"} {
+		t.Run(name, func(t *testing.T) {
+			r := newAccessRig(t, "maintain", true)
+			st, body := r.sendWith(t, "GET", "forge.example.test", "/api/v1/repos/acme/web", PlaceholderFor("forge", prnOwn),
+				map[string]string{name: "someone-else"})
+			r.refused(t, st, body, "access:sudo")
+		})
+	}
+	// The same header on a service that is not governed is the operator's rules' business.
+	r := newAccessRig(t, "maintain", true)
+	st, body := r.sendWith(t, "GET", "plain.example.test", "/api/v1/repos/acme/web", Placeholder("plain"),
+		map[string]string{"Sudo": "someone-else"})
+	if st != 200 {
+		t.Fatalf("plain with Sudo = %d %q, want 200", st, body)
+	}
 }
 
 func TestGovernedWithoutAnAccessDeciderFailsClosed(t *testing.T) {

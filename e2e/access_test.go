@@ -242,11 +242,13 @@ func TestAccessE2EAgentThroughTheBroker(t *testing.T) {
 
 	recs := e.broker.Audit()
 	last := recs[len(recs)-1]
-	if last.Principal != e2eAgent || last.PolicyVersion != 3 || last.Rule != "access:post:vault-keepers" {
+	// The grants' decision sits beside the local rule that allowed the request.
+	if last.Principal != e2eAgent || last.PolicyVersion != 3 || last.AccessRule != "access:post:vault-keepers" ||
+		last.Rule == "" || strings.HasPrefix(last.Rule, "access:") {
 		t.Fatalf("record = %+v", last)
 	}
 	for _, r := range recs {
-		for _, v := range []string{r.Status, r.AuthzFP, r.Rule, r.Path, r.Injected} {
+		for _, v := range []string{r.Status, r.AuthzFP, r.Rule, r.AccessRule, r.Path, r.Injected} {
 			if strings.Contains(v, e2eAgentWire) || strings.Contains(v, e2eSharedWire) {
 				t.Fatal("an audit record carries a credential")
 			}

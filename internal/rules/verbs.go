@@ -70,3 +70,23 @@ func ForgeVerb(prefix, method, path string) (repo string, verb string, ok bool) 
 	}
 	return "", "", false
 }
+
+// identityPaths are the only repository-less requests a grant-governed service decides by the
+// agent's identity alone: who the credential is, and which forge answers. Every other request
+// that names no repository (a search, an organisation's or a user's repositories, notifications,
+// a repository by numeric id) can read across repositories, so no grant can bound it.
+var identityPaths = map[string]bool{"/user": true, "/version": true}
+
+// ForgeIdentity reports whether a request is one of the identity reads: a GET or HEAD whose
+// normalised path, inside prefix, is exactly /user or /version.
+func ForgeIdentity(prefix, method, path string) bool {
+	if method != "GET" && method != "HEAD" {
+		return false
+	}
+	full, err := NormalizePath(path)
+	if err != nil {
+		return false
+	}
+	p, in := StripPrefix(prefix, full)
+	return in && identityPaths[p]
+}

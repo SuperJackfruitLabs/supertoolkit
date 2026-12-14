@@ -38,6 +38,7 @@ func (o Observer) Observe(r broker.Record) {
 		When: r.When.UTC(), Service: r.Service, Host: EscapeControl(r.Host),
 		Method: EscapeControl(r.Method), Path: EscapeControl(r.Path), Outcome: EscapeControl(r.Status), Caller: o.Caller,
 		Rule: EscapeControl(r.Rule), Principal: EscapeControl(r.Principal), PolicyVersion: r.PolicyVersion,
+		AccessRule: EscapeControl(r.AccessRule),
 	}
 	if r.Kind != "" {
 		// A host outside policy: no service, no credential, and the evidence
@@ -163,6 +164,9 @@ func Command(args []string) error {
 		fmt.Printf("  %18s%s %s · credential: %s\n", "", EscapeControl(e.Method), EscapeControl(e.Path), EscapeControl(e.Credential))
 		if e.Rule != "" {
 			fmt.Printf("  %18srule: %s\n", "", EscapeControl(e.Rule))
+		}
+		if e.AccessRule != "" && e.AccessRule != e.Rule {
+			fmt.Printf("  %18saccess: %s\n", "", EscapeControl(e.AccessRule))
 		}
 		if e.Addr != "" {
 			fmt.Printf("  %18saddress: %s\n", "", EscapeControl(e.Addr))
