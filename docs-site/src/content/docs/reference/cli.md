@@ -24,7 +24,7 @@ into the broker without putting it in command arguments.
 | `stk handover seal <service> --to <key> [--stdin]` | seal a credential for another broker, from this machine's store or, with `--stdin`, from a pipe, so this machine needs no store |
 | `stk handover open <service>` | open a sealed envelope into this broker's store; `access` opens into the accounts credential |
 | `stk verify <service> [--expect-login <login>] [--json]` | make one read call as the stored credential and print the login it acts as, or why it failed; non-zero on failure, and on a login other than `--expect-login`. For a GitHub App it also checks every configured repository is in the installation |
-| `stk revoke <service> [--local]` | withdraw a credential, here and, where the provider offers it, at the provider. `--local` (or `--forget`) removes only the local copy. `stk forget` is the same command |
+| `stk revoke <service> [--local]` | withdraw a credential, here and, where the provider offers it, at the provider. `--local` (or `--forget`) removes only the local copy. `stk forget` is the same command. `stk revoke access` (or `stk forget access`) deletes the stored accounts credential and works without an `access:` block; it cannot revoke it at accounts, so the operator does that in accounts |
 
 ## Run an agent
 

@@ -13,6 +13,7 @@ import (
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/clitest"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/credential"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/localstate"
+	"github.com/SuperJackfruitLabs/supertoolkit/internal/policy"
 )
 
 func connected(t *testing.T, service string, m credential.Material) *credential.Store {
@@ -206,5 +207,44 @@ func TestRevokingSomethingNotConnectedSaysSo(t *testing.T) {
 	err := Revoke([]string{"github"})
 	if err == nil || !strings.Contains(err.Error(), "nothing to withdraw") {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// The accounts credential can always be withdrawn locally, with or without an
+// access: block, and nothing printed carries it.
+func TestRevokeAndForgetTheAccountsCredential(t *testing.T) {
+	for _, cfg := range []string{
+		"workspace: test\naccess:\n  accounts: https://accounts.example.test\n  principals: [prn_0123456789abcdef0123]\n",
+		"workspace: test\n",
+	} {
+		for _, args := range [][]string{{"access"}, {"access", "--local"}} {
+			clitest.Rig(t, cfg)
+			store := connected(t, policy.AccessCredential, credential.Material{credential.FieldToken: "svc_0123456789abcdef0123:ZZ-fake-secret-ZZ"})
+			out := clitest.CaptureStdout(t, func() {
+				if err := Revoke(args); err != nil {
+					t.Fatal(err)
+				}
+			})
+			if store.Has(policy.AccessCredential) {
+				t.Error("the accounts credential is still stored")
+			}
+			if strings.Contains(out, "ZZ-fake-secret-ZZ") || strings.Contains(out, "svc_0123") {
+				t.Errorf("output carries the credential: %q", out)
+			}
+			if !strings.Contains(out, "revoke it in accounts") {
+				t.Errorf("output does not say where to revoke: %q", out)
+			}
+			if err := Revoke([]string{"access"}); err == nil {
+				t.Error("a second forget of nothing succeeded")
+			}
+		}
+	}
+}
+
+func TestVerifyRefusesTheAccountsCredentialWithoutPointingAtConnect(t *testing.T) {
+	clitest.Rig(t, "workspace: test\n")
+	err := Verify([]string{"access"})
+	if err == nil || strings.Contains(err.Error(), "stk connect") {
+		t.Fatalf("err = %v", err)
 	}
 }

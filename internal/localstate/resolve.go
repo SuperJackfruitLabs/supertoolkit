@@ -16,7 +16,7 @@ import (
 // never needed one.
 func ResolveEntry(name string) (*catalog.Entry, error) {
 	if name == policy.AccessCredential {
-		return nil, fmt.Errorf("%q is the reserved name of the accounts credential, not a service: `stk connect %s` stores it", name, name)
+		return nil, fmt.Errorf("%q is the reserved name of the accounts credential, not a service", name)
 	}
 	var loadErr error
 	if _, err := os.Stat(ConfigPath()); err == nil {

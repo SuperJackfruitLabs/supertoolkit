@@ -20,9 +20,11 @@ access:
 
 func accessEnv(t *testing.T, yaml string) string {
 	home := clitest.ForgeEnv(t)
-	if err := os.WriteFile(os.Getenv("STK_CONFIG"), []byte(yaml), 0o600); err != nil {
+	cfg := filepath.Join(t.TempDir(), "supertoolkit.yaml")
+	if err := os.WriteFile(cfg, []byte(yaml), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("STK_CONFIG", cfg)
 	return home
 }
 

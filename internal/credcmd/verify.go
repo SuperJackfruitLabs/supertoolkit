@@ -48,6 +48,9 @@ func Verify(args []string) error {
 	if name == "" {
 		return fmt.Errorf("usage: stk verify <service> [--expect-login <login>] [--json]")
 	}
+	if name == policy.AccessCredential {
+		return fmt.Errorf("%s is the accounts credential, not a git forge: `stk verify` cannot check it", name)
+	}
 	entry, err := localstate.ResolveEntry(name)
 	if err != nil {
 		return err

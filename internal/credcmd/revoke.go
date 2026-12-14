@@ -13,6 +13,7 @@ import (
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/catalog"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/credential"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/localstate"
+	"github.com/SuperJackfruitLabs/supertoolkit/internal/policy"
 )
 
 // Revoke withdraws a credential, and is careful about what that word means.
@@ -43,6 +44,9 @@ func Revoke(args []string) error {
 	}
 	if name == "" {
 		return fmt.Errorf("usage: stk revoke <service> [--local]   (known: %s)", localstate.KnownServices())
+	}
+	if name == policy.AccessCredential {
+		return revokeAccess()
 	}
 	entry, err := localstate.ResolveEntry(name)
 	if err != nil {
@@ -150,4 +154,33 @@ func revokeAtProvider(entry *catalog.Entry, m credential.Material) string {
 		return fmt.Sprintf("%s answered %s: %s", entry.RevokeURL, resp.Status, strings.TrimSpace(string(body)))
 	}
 	return ""
+}
+
+// revokeAccess deletes the stored accounts credential. It needs no `access:`
+// block, so a credential left behind by removing the block can still go. No
+// provider is called: accounts credentials are revoked by the operator in
+// accounts, and this says so.
+func revokeAccess() error {
+	dir, err := localstate.Home()
+	if err != nil {
+		return err
+	}
+	pass, _, err := credential.StoreKey(dir)
+	if err != nil {
+		return err
+	}
+	store, err := credential.OpenStore(dir, pass)
+	if err != nil {
+		return err
+	}
+	if !store.Has(policy.AccessCredential) {
+		return fmt.Errorf("the accounts credential is not stored here, so there is nothing to withdraw")
+	}
+	if err := store.Revoke(policy.AccessCredential); err != nil {
+		return err
+	}
+	fmt.Printf("\n  %s forgotten here · removed from %s\n", policy.AccessCredential, dir)
+	fmt.Printf("  not sent to accounts: stk cannot revoke it there\n")
+	fmt.Printf("  the credential may still be valid: revoke it in accounts\n\n")
+	return nil
 }

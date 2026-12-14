@@ -15,7 +15,9 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
 
 - `stk connect access` and `stk handover open access` store the credential accounts issues
   (`svc_…:<secret>`), sealed like any other and never printed. Both refuse a policy file that has
-  no `access:` block, and no service can be named `access`.
+  no `access:` block, and no service can be named `access`. `stk revoke access` and `stk forget
+  access` delete that stored credential locally, with or without the block; revoking it at
+  accounts is the operator's step there.
 
 ## v0.0.11 — 2026-12-10
 
