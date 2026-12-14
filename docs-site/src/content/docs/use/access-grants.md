@@ -88,7 +88,9 @@ then refused as `access:not-loaded` until a refresh works.
 
 ## How a request is decided
 
-1. The request must carry no `Sudo` header, and its placeholder must name an
+1. The request must not ask the forge to act as another user (no `Sudo`
+   header, no `sudo` query parameter, no `sudo` field in a form body), and its
+   placeholder must name an
    agent of this service that the `access:` block lists. These refusals
    (`access:sudo`, `access:no-principal`, `access:unknown-principal`,
    `access:not-configured`) come before the local rules.
@@ -128,7 +130,7 @@ supertoolkit denied this request: rule access:no-grant (no grant gives propose o
 | Rule | When |
 |---|---|
 | `access:not-configured` | the broker has no grants to decide a governed service with |
-| `access:sudo` | the request carries a `Sudo` header, asking the forge to act as another user |
+| `access:sudo` | the request asks the forge to act as another user: a `Sudo` header, a `sudo` query parameter or a `sudo` form field, in any case |
 | `access:no-principal` | the placeholder names no agent, or is another service's |
 | `access:unknown-principal` | the agent is not in this node's `principals`, or accounts does not know it |
 | `access:not-loaded` | no grants have loaded yet |
@@ -147,7 +149,10 @@ it; its rule stays the local rule that allowed it.
 (`principal`), the version of the grants that decided the request
 (`policy_version`) and the grants' decision (`access_rule`, shown as `access:`
 in the text view), beside the usual rule: for an allowed request that is the
-local rule that allowed it, for a refused one the rule that refused it. They never show a credential, the
+local rule that allowed it, for a refused one the rule that refused it. A
+refusal decided before the local rules (`access:sudo`, `access:no-principal`,
+`access:unknown-principal`, `access:not-configured`) fills only the rule, and
+an `access:sudo` row names no agent. They never show a credential, the
 accounts credential included.
 
 ## Change it while it runs
@@ -157,7 +162,9 @@ the same, the running grants are kept untouched. If it changed (the address,
 the principals, `refresh` or `max_age`), the refresher is replaced: the new one
 loads the grants once and is swapped in. While it loads, the old grants decide
 only for agents both lists name: an agent removed from `principals` is refused
-at once, and a newly added one until the new grants are in. If that load fails
+once the reload reaches the access grants (a moment after the new policy is
+installed), before the new grants load, and a newly added one until the new
+grants are in. If that load fails
 every request is refused as `access:not-loaded` until a refresh works.
 `stk reload` reports `access block changed`. When that load fails the reload still succeeds and also reports
 `access grants did not load: <reason>` (`access_error` in `--json`).

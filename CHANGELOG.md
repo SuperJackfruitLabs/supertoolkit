@@ -67,7 +67,8 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
 - On a governed service a request that names no repository passes on the agent's identity only
   for `GET`/`HEAD` of `/user` or `/version`. Any other (a repository search, an organisation's
   repositories, notifications, a repository by id) is refused as `access:no-verb`, even when a
-  local rule allows it. A request carrying a `Sudo` header is refused as `access:sudo` before
+  local rule allows it. A request that asks the forge to act as another user (a `Sudo` header, a
+  `sudo` query parameter or a `sudo` form field, in any case) is refused as `access:sudo` before
   any credential is read. A placeholder for another service now says so in its refusal.
 
 - When the forge's `agents-closed` list cannot be read, the failure is logged like a refresh
@@ -76,8 +77,8 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
   service, doctor's advice says the list cannot be read; that credential must see every
   repository of each governed owner.
 
-- A reload that changes `principals:` refuses a removed agent at once and an added one until the
-  new grants load, instead of deciding with the old grants for both while they load.
+- A reload that changes `principals:` refuses a removed agent once it reaches the access grants,
+  and an added one until the new grants load, instead of deciding with the old grants for both while they load.
 
 - The audit row of an allowed governed request keeps the local rule that allowed it as `rule`
   and records the grants' decision as `access_rule`; a request the grants refuse keeps the

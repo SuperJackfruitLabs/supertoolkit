@@ -17,7 +17,8 @@ writes one and never invents one.
 governed by grants (`system: forge`) it first checks who is asking, then asks two questions, in
 this order, and both must say yes:
 
-0. Who: the request carries no `Sudo` header (`access:sudo`), its placeholder names an agent of
+0. Who: the request asks the forge to act as no other user (`access:sudo`: no `Sudo` header, no
+   `sudo` query parameter, no `sudo` field in a form body), its placeholder names an agent of
    this service (`access:no-principal`), that agent is listed in this node's `principals:`
    (`access:unknown-principal`), and the broker has grants to decide with
    (`access:not-configured`). These refusals come before the local rules and carry `access:` ids.
@@ -90,9 +91,9 @@ was built for.
 - Changed (the accounts address, the principals, `refresh` or `max_age`): the old refresher is
   stopped, a new cache is built, loaded once (up to 15 seconds) and then swapped into the broker
   atomically. While it loads the old cache keeps deciding, but only for the principals both lists
-  name: a principal removed from `principals:` is refused as `access:unknown-principal` from the
-  moment the reload applies, and a newly added one is refused the same way until the new cache is
-  in. If that first load fails the new cache is swapped in anyway, with nothing loaded, and every
+  name: a principal removed from `principals:` is refused as `access:unknown-principal` once the
+  reload reaches the access grants (a moment after the new policy is installed), before the new
+  grants load, and a newly added one is refused the same way until the new cache is in. If that first load fails the new cache is swapped in anyway, with nothing loaded, and every
   request is refused as `access:not-loaded` until a refresh succeeds. The reload still succeeds,
   and its result (`stk reload`, `access_error` in `--json`) says
   `access grants did not load: <reason>`; the reason is logged to stderr once.
@@ -106,7 +107,7 @@ was built for.
 | Rule id | Fires when |
 |---|---|
 | `access:not-configured` | the service is governed and the broker was built with no grants source. A node's own policy cannot reach it, because a governed service requires the `access:` block; it is the backstop for a broker embedded without one |
-| `access:sudo` | the request carries a `Sudo` header (any case), which asks Forgejo or Gitea to act as another user; refused before the placeholder is read |
+| `access:sudo` | the request asks Forgejo or Gitea to act as another user: a `Sudo` header, a `sudo` query parameter, or a `sudo` field in a form-encoded or multipart body (the key in any case, any value, empty included; a form body larger than the broker inspects is refused too); refused before the placeholder is read |
 | `access:no-principal` | the placeholder names no agent (the plain `stk:ref:<service>:v1`), or is another service's (the reason says which) |
 | `access:unknown-principal` | the agent is not listed in this node's `principals:`, or accounts does not know it |
 | `access:not-loaded` | no grants have been loaded yet (starting up, accounts unreachable since the start, or a replaced cache whose first load failed) |
@@ -118,8 +119,10 @@ was built for.
 An allowed request records, as `access_rule`, `access:identity` (`GET /user` or `GET /version`,
 which need only an active agent) or `access:<source>`, the source of the grant that allowed it (for
 example `access:post:engineering`); its `rule` stays the local rule that allowed it. A request the
-grants refuse records the `access:` id as `rule` (and as `access_rule`). Every refusal is a `403`,
-`text/plain`:
+grants refuse records the `access:` id as `rule` (and as `access_rule`). A refusal decided before
+the local rules (`access:sudo`, `access:no-principal`, `access:unknown-principal`,
+`access:not-configured`) fills only `rule`, and an `access:sudo` row carries no principal, because
+it is refused before the placeholder is read. Every refusal is a `403`, `text/plain`:
 
 ```
 supertoolkit denied this request: rule access:no-grant (no grant gives propose on this repository). Nothing was sent.

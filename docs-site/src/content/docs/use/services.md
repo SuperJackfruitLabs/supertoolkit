@@ -227,7 +227,8 @@ service's variable (every other service keeps its plain placeholder). The
 broker then decides in this order, and nothing is read from the store before
 the request is allowed:
 
-1. The request carries no `Sudo` header (`access:sudo` otherwise), and the
+1. The request asks the forge to act as no other user: no `Sudo` header,
+   `sudo` query parameter or `sudo` form field (`access:sudo` otherwise), and the
    placeholder names an agent of this service (`access:no-principal`) that
    the `access:` block lists (`access:unknown-principal`).
 2. The preset and `rules:` decide as for any forge service. A local deny wins.
