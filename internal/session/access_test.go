@@ -160,7 +160,9 @@ func TestApplyAccessReplacesTheCacheOnlyWhenTheBlockChanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess.ApplyAccess(same)
+	if err := sess.ApplyAccess(same); err != nil {
+		t.Fatal(err)
+	}
 	if sess.Access.Cache() != before {
 		t.Fatal("an unchanged access: block replaced the cache")
 	}
@@ -173,7 +175,9 @@ func TestApplyAccessReplacesTheCacheOnlyWhenTheBlockChanged(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sess.ApplyAccess(next)
+	if err := sess.ApplyAccess(next); err != nil {
+		t.Fatal(err)
+	}
 	if sess.Access.Cache() == before {
 		t.Fatal("a changed principals list kept the old cache")
 	}

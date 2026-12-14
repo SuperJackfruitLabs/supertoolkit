@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -90,9 +91,11 @@ func TestLiveReplaceStopsTheOldRefresherAndStopEndsTheNew(t *testing.T) {
 		t.Fatalf("an empty Live decided %+v", d)
 	}
 	ctx := context.Background()
-	l.Replace(ctx, opts(prnA), false)
+	_ = l.Replace(ctx, opts(prnA), false)
 	first := l.Cache()
-	l.Replace(ctx, opts(prnB), true)
+	if err := l.Replace(ctx, opts(prnB), true); err != nil {
+		t.Fatal(err)
+	}
 	if l.Cache() == first || !l.Known(prnB) || l.Known(prnA) {
 		t.Fatal("Replace did not swap the cache")
 	}
@@ -108,5 +111,29 @@ func TestLiveReplaceStopsTheOldRefresherAndStopEndsTheNew(t *testing.T) {
 	defer f.mu.Unlock()
 	if f.hits != n {
 		t.Fatalf("%d refreshes after Stop", f.hits-n)
+	}
+}
+
+func TestAFailedWarmLoadIsReportedOnceAndSeedsTheThrottle(t *testing.T) {
+	f := newFake(t, "x")
+	f.set(503, "")
+	var mu sync.Mutex
+	var got []error
+	l := NewLive()
+	err := l.Replace(context.Background(), Options{BaseURL: f.srv.URL, Credential: func() (string, error) { return fakeSv, nil },
+		Principals: []string{prnA}, Refresh: 10 * time.Millisecond,
+		OnError: func(e error) { mu.Lock(); got = append(got, e); mu.Unlock() }}, true)
+	if err == nil || strings.Contains(err.Error(), fakeSv) {
+		t.Fatalf("Replace error = %v", err)
+	}
+	time.Sleep(100 * time.Millisecond) // ten identical failures from the ticker
+	l.Stop()
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || got[0].Error() != err.Error() {
+		t.Fatalf("OnError calls = %v, want exactly the warm failure", got)
+	}
+	if !l.Configured() || l.Status().Loaded {
+		t.Fatal("the new cache should be installed with nothing loaded")
 	}
 }

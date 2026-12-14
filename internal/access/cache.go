@@ -92,11 +92,12 @@ func (c *Cache) Known(principal string) bool { return c.known[principal] }
 
 // Run refreshes now, then every Refresh, until ctx ends. A failed refresh keeps the last snapshot
 // and is reported through OnError, throttled.
-func (c *Cache) Run(ctx context.Context) { c.run(ctx, true) }
+func (c *Cache) Run(ctx context.Context) {
+	c.run(ctx, true, newFailureGate(c.o.Refresh, c.o.Now))
+}
 
 // run is Run, optionally skipping the first refresh when the caller has just made one.
-func (c *Cache) run(ctx context.Context, first bool) {
-	gate := newFailureGate(c.o.Refresh, c.o.Now)
+func (c *Cache) run(ctx context.Context, first bool, gate *failureGate) {
 	step := func() {
 		err := c.Refresh(ctx)
 		if ctx.Err() != nil {

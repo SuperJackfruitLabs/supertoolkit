@@ -67,7 +67,7 @@ was built for.
   stopped, a new cache is built, loaded once (up to 15 seconds) and then swapped into the broker
   atomically, so there is no moment with no grants. If that first load fails the new cache is
   swapped in anyway, with nothing loaded, and every request is refused as `access:not-loaded`
-  until a refresh succeeds: a changed block never keeps deciding with the old principals' grants.
+  until a refresh succeeds: a changed block never keeps deciding with the old principals' grants. The reload still succeeds, and its result (`stk reload`, `access_error` in `--json`) says `access grants did not load: <reason>`; the reason is logged to stderr once.
 - Removed: the cache is dropped. A policy with a governed service and no `access:` block does not
   load in the first place.
 - A change to the governed service itself (its host or credential) needs no replacement: the

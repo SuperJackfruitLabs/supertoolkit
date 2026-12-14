@@ -61,6 +61,9 @@ type Result struct {
 	Changed []string `json:"changed,omitempty"`
 	// AccessChanged is set when the `access:` block differs from the one in force.
 	AccessChanged bool `json:"access_changed,omitempty"`
+	// AccessError is why the grants of a changed access: block did not load at reload. The
+	// reload still succeeded; governed requests are refused until a refresh works.
+	AccessError string `json:"access_error,omitempty"`
 	// KeptCredentials are removed services whose credential is still stored.
 	// A reload never deletes a credential; `stk revoke` does.
 	KeptCredentials []string `json:"credentials_kept,omitempty"`
@@ -88,8 +91,9 @@ func (r Result) MarshalJSON() ([]byte, error) {
 		Added           []string `json:"added"`
 		Changed         []string `json:"changed"`
 		AccessChanged   bool     `json:"access_changed,omitempty"`
+		AccessError     string   `json:"access_error,omitempty"`
 		KeptCredentials []string `json:"credentials_kept,omitempty"`
-	}{true, nz(r.Removed), nz(r.Added), nz(r.Changed), r.AccessChanged, r.KeptCredentials})
+	}{true, nz(r.Removed), nz(r.Added), nz(r.Changed), r.AccessChanged, r.AccessError, r.KeptCredentials})
 }
 
 // Summary is the text-mode report.
@@ -113,6 +117,9 @@ func (r Result) Summary() string {
 	if r.AccessChanged {
 		b.WriteString(" · access block changed")
 	}
+	if r.AccessError != "" {
+		b.WriteString(" · access grants did not load: " + r.AccessError + " (governed requests are refused until a refresh works)")
+	}
 	if len(r.KeptCredentials) > 0 {
 		fmt.Fprintf(&b, "\n  still stored, a credential for removed service(s): %s (reload deletes none; `stk revoke <service>` does)",
 			strings.Join(r.KeptCredentials, ", "))
@@ -129,8 +136,9 @@ type Reloader struct {
 	store  *credential.Store
 	client *http.Client
 	// OnAccessChange, when set, is told of every reloaded policy so the grants cache can follow
-	// a changed access: block. It runs after the broker has the new policy.
-	OnAccessChange func(next *policy.Config)
+	// a changed access: block. It runs after the broker has the new policy; an error is the grants
+	// failing to load, which the result reports without failing the reload.
+	OnAccessChange func(next *policy.Config) error
 }
 
 func NewReloader(path string, live *Config, b *broker.Broker, store *credential.Store) *Reloader {
@@ -168,11 +176,15 @@ func (r *Reloader) Reload() Result {
 		}
 	}
 	r.live.p.Store(state)
+	var accessErr error
 	if r.OnAccessChange != nil {
-		r.OnAccessChange(next)
+		accessErr = r.OnAccessChange(next)
 	}
 
 	res := diffServices(old.Cfg, next)
+	if accessErr != nil {
+		res.AccessError = accessErr.Error()
+	}
 	res.AccessChanged = !reflect.DeepEqual(old.Cfg.Access(), next.Access())
 	for _, name := range res.Removed {
 		if r.store != nil && r.store.Has(name) {

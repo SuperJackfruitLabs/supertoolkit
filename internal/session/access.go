@@ -49,7 +49,8 @@ func (s *Session) startAccess(live *livepolicy.Config, store *credential.Store, 
 		}
 	}
 	if cfg.Access() != nil {
-		s.Access.Replace(s.accessCtx, s.accessOpts(cfg), false)
+		// Not warm, so no error here; a failing first refresh is reported through OnError.
+		_ = s.Access.Replace(s.accessCtx, s.accessOpts(cfg), false)
 		s.built = cfg.Access()
 	}
 }
@@ -73,21 +74,22 @@ func (s *Session) stopAccess() {
 // new accounts address, principals and ages, loaded once before it is swapped in, and started.
 // When the block is unchanged the cache is kept as it is. A policy with no access: block removes
 // the cache.
-func (s *Session) ApplyAccess(next *policy.Config) {
+func (s *Session) ApplyAccess(next *policy.Config) error {
 	if s.Access == nil || s.accessOpts == nil {
-		return
+		return nil
 	}
 	a := next.Access()
 	if a == nil {
 		s.Access.Clear()
 		s.built = nil
-		return
+		return nil
 	}
 	if s.Access.Configured() && reflect.DeepEqual(s.built, a) {
-		return
+		return nil
 	}
-	s.Access.Replace(s.accessCtx, s.accessOpts(next), true)
+	err := s.Access.Replace(s.accessCtx, s.accessOpts(next), true)
 	s.built = a
+	return err
 }
 
 // NewReloader is livepolicy.NewReloader wired to this session's grants, so a reload that changes

@@ -59,6 +59,10 @@ func (f *fakeAccounts) seen() (int, []string) {
 }
 
 func startAccessServe(t *testing.T, config string) (*session.Session, *livepolicy.Reloader) {
+	return startAccessServeLog(t, config, func(string) {})
+}
+
+func startAccessServeLog(t *testing.T, config string, logf func(string)) (*session.Session, *livepolicy.Reloader) {
 	t.Helper()
 	clitest.Rig(t, config)
 	cfg, store, dir, err := localstate.LoadForRun()
@@ -69,7 +73,7 @@ func startAccessServe(t *testing.T, config string) (*session.Session, *livepolic
 		t.Fatal(err)
 	}
 	live := livepolicy.New(cfg, store, &http.Client{Timeout: 5 * time.Second})
-	sess, err := session.StartWith(cfg, store, dir, session.Options{Live: live, Logf: func(string) {}})
+	sess, err := session.StartWith(cfg, store, dir, session.Options{Live: live, Logf: logf})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,5 +137,43 @@ func TestReloadWithChangedPrincipalsRefreshesAtOnce(t *testing.T) {
 	}
 	if sess.Access.Cache() == before || !sess.Access.Known(agentB) {
 		t.Fatal("the cache was not replaced")
+	}
+}
+
+func TestReloadWhoseGrantsDoNotLoadSaysSoOnceAndKeepsRefusing(t *testing.T) {
+	good := newFakeAccounts(t)
+	bad := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "down", http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(bad.Close)
+	var mu sync.Mutex
+	var lines []string
+	sess, rl := startAccessServeLog(t, accessConfig(good.srv.URL, agentA), func(m string) {
+		mu.Lock()
+		lines = append(lines, m)
+		mu.Unlock()
+	})
+	waitHits(t, good, 1)
+
+	writeConfig(t, accessConfig(bad.URL, agentA))
+	res := rl.Reload()
+	if !res.OK || !res.AccessChanged || !strings.Contains(res.AccessError, "accounts answered 503") {
+		t.Fatalf("reload = %+v", res)
+	}
+	if !strings.Contains(res.Summary(), "access grants did not load: access grants: accounts answered 503") {
+		t.Fatalf("summary = %q", res.Summary())
+	}
+	if d := sess.Access.Decide(agentA, "forge", "acme/web", "read"); d.Allow || d.Rule != "access:not-loaded" {
+		t.Fatalf("decision = %+v, want access:not-loaded", d)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(lines) != 1 || !strings.Contains(lines[0], "accounts answered 503") {
+		t.Fatalf("log lines = %q, want exactly one", lines)
+	}
+	for _, m := range append(lines, res.AccessError, res.Summary()) {
+		if strings.Contains(m, "svc_fake-credential-value") {
+			t.Fatalf("the credential leaked into %q", m)
+		}
 	}
 }

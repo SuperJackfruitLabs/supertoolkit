@@ -128,7 +128,8 @@ the same, the running grants are kept untouched. If it changed (the address,
 the principals, `refresh` or `max_age`), the refresher is replaced: the new one
 loads the grants once and is swapped in, so there is no gap, and if that load
 fails every request is refused as `access:not-loaded` until a refresh works.
-`stk reload` reports `access block changed`.
+`stk reload` reports `access block changed`. When that load fails the reload still succeeds and also reports
+`access grants did not load: <reason>` (`access_error` in `--json`).
 
 ## Check it
 

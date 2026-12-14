@@ -56,16 +56,23 @@ func NewLive() *Live { return &Live{} }
 // Replace stops the current refresher, builds a cache from o and starts refreshing it until ctx
 // ends or Replace or Stop is called again. With warm set the first refresh is made before the
 // new cache is swapped in, so a reload never leaves a gap with no grants; otherwise the first
-// refresh happens in the background.
-func (l *Live) Replace(ctx context.Context, o Options, warm bool) {
+// refresh happens in the background. A failed warm load is returned (it carries no credential)
+// and reported through OnError, and that failure seeds the refresher's throttle so the same
+// failure is not logged again within the window. The new cache is installed either way.
+func (l *Live) Replace(ctx context.Context, o Options, warm bool) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.stopLocked()
 	c := NewCache(o)
+	gate := newFailureGate(c.o.Refresh, c.o.Now)
+	var warmErr error
 	if warm {
 		wctx, cancel := context.WithTimeout(ctx, warmTimeout)
-		_ = c.Refresh(wctx)
+		warmErr = c.Refresh(wctx)
 		cancel()
+		if warmErr != nil && gate.failed(warmErr) && c.o.OnError != nil {
+			c.o.OnError(warmErr)
+		}
 	}
 	rctx, cancel := context.WithCancel(ctx)
 	l.cancel = cancel
@@ -73,8 +80,9 @@ func (l *Live) Replace(ctx context.Context, o Options, warm bool) {
 	l.wg.Add(1)
 	go func() {
 		defer l.wg.Done()
-		c.run(rctx, !warm)
+		c.run(rctx, !warm, gate)
 	}()
+	return warmErr
 }
 
 // Clear stops the refresher and removes the cache.
