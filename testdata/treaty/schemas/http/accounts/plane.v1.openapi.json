@@ -940,6 +940,66 @@
           }
         }
       }
+    },
+    "/api/access/grants": {
+      "get": {
+        "operationId": "listAccessGrants",
+        "summary": "The access grants of up to 200 principals, for a broker to cache",
+        "description": "The grants a reader caches for each principal it asks about: what each may do in outside systems, and the account it holds in each. Verbs nest: `propose` includes `comment`, which includes `read`; `publish` and `admin` include nothing. A resource ending in `/*` matches every resource whose name starts with that prefix, at any depth (`x/*` matches `x/a` and `x/a/b`, never `x` itself), except those the outside system marks closed to agents (on a forge, the repository topic `agents-closed`); an exact resource always matches. A reader treats a grant whose `expiresAt` has passed as absent. `status` other than `active` means no access. The answer has one entry for each distinct principal asked about, and no others; a principal asked about twice appears once.",
+        "security": [
+          {
+            "serviceCredential": ["access:read"]
+          }
+        ],
+        "x-treaty-error-codes": [
+          "invalid_credential",
+          "suspended",
+          "insufficient_scope",
+          "invalid_request"
+        ],
+        "parameters": [
+          {
+            "name": "principal",
+            "in": "query",
+            "required": true,
+            "style": "form",
+            "explode": true,
+            "description": "A principal to read, repeated for each one: 1 to 200 of them. A principal that is not of the caller's workspace is answered `unknown`. More than 200 principals, none, or a malformed id is refused with `invalid_request`, never truncated.",
+            "schema": {
+              "type": "array",
+              "minItems": 1,
+              "maxItems": 200,
+              "items": {
+                "$ref": "#/components/schemas/PrincipalId"
+              }
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The grants",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessGrants"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/InvalidCredential"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "423": {
+            "$ref": "#/components/responses/Suspended"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -1451,6 +1511,141 @@
           "decisionId": {
             "type": ["string", "null"],
             "pattern": "^pdc_[0-9a-f]{20}$"
+          }
+        }
+      },
+      "AccessGrant": {
+        "type": "object",
+        "required": ["system", "resource", "verbs", "expiresAt", "source"],
+        "properties": {
+          "system": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "pattern": "^[a-z][a-z0-9-]*$",
+            "description": "The outside system. Open: a reader skips a system it does not know.",
+            "x-treaty-known-values": ["forge", "github"]
+          },
+          "resource": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 512,
+            "pattern": "^[^*]+(\\/\\*)?$",
+            "description": "An exact resource, or a prefix ending in `/*`. A `*` anywhere else is not a resource."
+          },
+          "verbs": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 5,
+            "uniqueItems": true,
+            "items": {
+              "type": "string",
+              "enum": ["read", "comment", "propose", "publish", "admin"]
+            }
+          },
+          "expiresAt": {
+            "type": ["string", "null"],
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$",
+            "description": "RFC 3339 UTC, or null for a grant that does not expire. An individual grant (`source` `grant:…`) always carries an expiry; only a post's grant may be null."
+          },
+          "source": {
+            "type": "string",
+            "pattern": "^(post|grant):[a-z][a-z0-9-]{0,62}$",
+            "description": "Where the grant came from: a post of the workspace, or an individual grant."
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "source": {
+                  "pattern": "^grant:"
+                }
+              },
+              "required": ["source"]
+            },
+            "then": {
+              "properties": {
+                "expiresAt": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "AccessPrincipal": {
+        "type": "object",
+        "required": ["principal", "status", "accounts", "grants"],
+        "properties": {
+          "principal": {
+            "$ref": "#/components/schemas/PrincipalId"
+          },
+          "status": {
+            "type": "string",
+            "enum": ["active", "suspended", "unknown"]
+          },
+          "accounts": {
+            "type": "object",
+            "description": "The principal's own account in each outside system. {} when none, and unless `status` is active.",
+            "propertyNames": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 64,
+              "pattern": "^[a-z][a-z0-9-]*$"
+            },
+            "additionalProperties": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128
+            }
+          },
+          "grants": {
+            "type": "array",
+            "description": "[] unless `status` is active.",
+            "items": {
+              "$ref": "#/components/schemas/AccessGrant"
+            }
+          }
+        },
+        "if": {
+          "properties": {
+            "status": {
+              "const": "active"
+            }
+          },
+          "required": ["status"]
+        },
+        "else": {
+          "properties": {
+            "grants": {
+              "maxItems": 0
+            },
+            "accounts": {
+              "maxProperties": 0
+            }
+          }
+        }
+      },
+      "AccessGrants": {
+        "type": "object",
+        "required": ["policyVersion", "generatedAt", "principals"],
+        "properties": {
+          "policyVersion": {
+            "type": ["integer", "null"],
+            "description": "null when the workspace has no policy."
+          },
+          "generatedAt": {
+            "type": "string",
+            "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?Z$",
+            "description": "RFC 3339 UTC."
+          },
+          "principals": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessPrincipal"
+            },
+            "maxItems": 200
           }
         }
       }

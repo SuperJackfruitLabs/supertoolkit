@@ -1037,6 +1037,469 @@
           ]
         }
       }
+    },
+    "listAccessGrants": {
+      "responses": {
+        "200": {
+          "valid": {
+            "an active principal with a post grant, an expiring grant and a forge account": {
+              "policyVersion": 7,
+              "generatedAt": "2026-12-13T09:30:00Z",
+              "principals": [
+                {
+                  "principal": "prn_4f1c2a9e8b7d6c5a4e3f",
+                  "status": "active",
+                  "accounts": {
+                    "forge": "coder-kai"
+                  },
+                  "grants": [
+                    {
+                      "system": "forge",
+                      "resource": "SuperJackfruitLabs/*",
+                      "verbs": [
+                        "read",
+                        "comment",
+                        "propose"
+                      ],
+                      "expiresAt": null,
+                      "source": "post:engineering"
+                    },
+                    {
+                      "system": "github",
+                      "resource": "SuperJackfruitLabs/treaty",
+                      "verbs": [
+                        "read",
+                        "publish"
+                      ],
+                      "expiresAt": "2026-12-31T23:59:59Z",
+                      "source": "grant:jan-review"
+                    }
+                  ]
+                }
+              ]
+            },
+            "an active principal with no accounts": {
+              "policyVersion": 7,
+              "generatedAt": "2026-12-13T09:30:00Z",
+              "principals": [
+                {
+                  "principal": "prn_4f1c2a9e8b7d6c5a4e3f",
+                  "status": "active",
+                  "accounts": {},
+                  "grants": [
+                    {
+                      "system": "forge",
+                      "resource": "SuperJackfruitLabs/*",
+                      "verbs": [
+                        "read",
+                        "comment",
+                        "propose"
+                      ],
+                      "expiresAt": null,
+                      "source": "post:engineering"
+                    }
+                  ]
+                }
+              ]
+            },
+            "a suspended principal has nothing": {
+              "policyVersion": 7,
+              "generatedAt": "2026-12-13T09:30:00Z",
+              "principals": [
+                {
+                  "principal": "prn_0a1b2c3d4e5f60718293",
+                  "status": "suspended",
+                  "accounts": {},
+                  "grants": []
+                }
+              ]
+            },
+            "an unknown principal has nothing": {
+              "policyVersion": 7,
+              "generatedAt": "2026-12-13T09:30:00Z",
+              "principals": [
+                {
+                  "principal": "prn_aaaaaaaaaaaaaaaaaaaa",
+                  "status": "unknown",
+                  "accounts": {},
+                  "grants": []
+                }
+              ]
+            },
+            "no policy": {
+              "policyVersion": null,
+              "generatedAt": "2026-12-13T09:30:00Z",
+              "principals": [
+                {
+                  "principal": "prn_4f1c2a9e8b7d6c5a4e3f",
+                  "status": "active",
+                  "accounts": {},
+                  "grants": []
+                }
+              ]
+            }
+          },
+          "invalid": [
+            {
+              "why": "a resource of `*` (the whole system)",
+              "body": {
+                "policyVersion": 7,
+                "generatedAt": "2026-12-13T09:30:00Z",
+                "principals": [
+                  {
+                    "principal": "prn_4f1c2a9e8b7d6c5a4e3f",
+                    "status": "active",
+                    "accounts": {},
+                    "grants": [
+                      {
+                        "system": "forge",
+                        "resource": "*",
+                        "verbs": [
+                          "read",
+                          "comment",
+                          "propose"
+                        ],
+                        "expiresAt": null,
+                        "source": "post:engineering"
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "why": "a `*` inside a resource (Super*/x)",
+              "body": {
+                "policyVersion": 7,
+                "generatedAt": "2026-12-13T09:30:00Z",
+                "principals": [
+                  {
+                    "principal": "prn_4f1c2a9e8b7d6c5a4e3f",
+                    "status": "active",
+                    "accounts": {},
+                    "grants": [
+                      {
+                        "system": "forge",
+                        "resource": "Super*/x",
+                        "verbs": [
+                          "read",
+                          "comment",
+                          "propose"
+                        ],
+                        "expiresAt": null,
+                        "source": "post:engineering"
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "why": "no verbs",
+              "body": {
+                "policyVersion": 7,
+                "generatedAt": "2026-12-13T09:30:00Z",
+                "principals": [
+                  {
+                    "principal": "prn_4f1c2a9e8b7d6c5a4e3f",
+                    "status": "active",
+                    "accounts": {},
+                    "grants": [
+                      {
+                        "system": "forge",
+                        "resource": "SuperJackfruitLabs/*",
+                        "verbs": [],
+                        "expiresAt": null,
+                        "source": "post:engineering"
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "why": "a verb that is not one (write)",
+              "body": {
+                "policyVersion": 7,
+                "generatedAt": "2026-12-13T09:30:00Z",
+                "principals": [
+                  {
+                    "principal": "prn_4f1c2a9e8b7d6c5a4e3f",
+                    "status": "active",
+                    "accounts": {},
+                    "grants": [
+                      {
+                        "system": "forge",
+                        "resource": "SuperJackfruitLabs/*",
+                        "verbs": [
+                          "write"
+                        ],
+                        "expiresAt": null,
+                        "source": "post:engineering"
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "why": "a duplicate verb",
+              "body": {
+                "policyVersion": 7,
+                "generatedAt": "2026-12-13T09:30:00Z",
+                "principals": [
+                  {
+                    "principal": "prn_4f1c2a9e8b7d6c5a4e3f",
+                    "status": "active",
+                    "accounts": {},
+                    "grants": [
+                      {
+                        "system": "forge",
+                        "resource": "SuperJackfruitLabs/*",
+                        "verbs": [
+                          "read",
+                          "read"
+                        ],
+                        "expiresAt": null,
+                        "source": "post:engineering"
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "why": "a source of team:x (not post: or grant:)",
+              "body": {
+                "policyVersion": 7,
+                "generatedAt": "2026-12-13T09:30:00Z",
+                "principals": [
+                  {
+                    "principal": "prn_4f1c2a9e8b7d6c5a4e3f",
+                    "status": "active",
+                    "accounts": {},
+                    "grants": [
+                      {
+                        "system": "forge",
+                        "resource": "SuperJackfruitLabs/*",
+                        "verbs": [
+                          "read",
+                          "comment",
+                          "propose"
+                        ],
+                        "expiresAt": null,
+                        "source": "team:x"
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "why": "a suspended principal with grants",
+              "body": {
+                "policyVersion": 7,
+                "generatedAt": "2026-12-13T09:30:00Z",
+                "principals": [
+                  {
+                    "principal": "prn_0a1b2c3d4e5f60718293",
+                    "status": "suspended",
+                    "accounts": {},
+                    "grants": [
+                      {
+                        "system": "forge",
+                        "resource": "SuperJackfruitLabs/*",
+                        "verbs": [
+                          "read",
+                          "comment",
+                          "propose"
+                        ],
+                        "expiresAt": null,
+                        "source": "post:engineering"
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "why": "a suspended principal with accounts",
+              "body": {
+                "policyVersion": 7,
+                "generatedAt": "2026-12-13T09:30:00Z",
+                "principals": [
+                  {
+                    "principal": "prn_0a1b2c3d4e5f60718293",
+                    "status": "suspended",
+                    "accounts": {
+                      "forge": "coder-kai"
+                    },
+                    "grants": []
+                  }
+                ]
+              }
+            },
+            {
+              "why": "an unknown principal with grants",
+              "body": {
+                "policyVersion": 7,
+                "generatedAt": "2026-12-13T09:30:00Z",
+                "principals": [
+                  {
+                    "principal": "prn_aaaaaaaaaaaaaaaaaaaa",
+                    "status": "unknown",
+                    "accounts": {},
+                    "grants": [
+                      {
+                        "system": "forge",
+                        "resource": "SuperJackfruitLabs/*",
+                        "verbs": [
+                          "read",
+                          "comment",
+                          "propose"
+                        ],
+                        "expiresAt": null,
+                        "source": "post:engineering"
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "why": "an accounts key that is not a system name (Forge)",
+              "body": {
+                "policyVersion": 7,
+                "generatedAt": "2026-12-13T09:30:00Z",
+                "principals": [
+                  {
+                    "principal": "prn_4f1c2a9e8b7d6c5a4e3f",
+                    "status": "active",
+                    "accounts": {
+                      "Forge": "coder-kai"
+                    },
+                    "grants": [
+                      {
+                        "system": "forge",
+                        "resource": "SuperJackfruitLabs/*",
+                        "verbs": [
+                          "read",
+                          "comment",
+                          "propose"
+                        ],
+                        "expiresAt": null,
+                        "source": "post:engineering"
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "why": "an empty account",
+              "body": {
+                "policyVersion": 7,
+                "generatedAt": "2026-12-13T09:30:00Z",
+                "principals": [
+                  {
+                    "principal": "prn_4f1c2a9e8b7d6c5a4e3f",
+                    "status": "active",
+                    "accounts": {
+                      "forge": ""
+                    },
+                    "grants": [
+                      {
+                        "system": "forge",
+                        "resource": "SuperJackfruitLabs/*",
+                        "verbs": [
+                          "read",
+                          "comment",
+                          "propose"
+                        ],
+                        "expiresAt": null,
+                        "source": "post:engineering"
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "why": "no generatedAt",
+              "body": {
+                "policyVersion": 7,
+                "principals": []
+              }
+            },
+            {
+              "why": "an expiresAt that is not UTC",
+              "body": {
+                "policyVersion": 7,
+                "generatedAt": "2026-12-13T09:30:00Z",
+                "principals": [
+                  {
+                    "principal": "prn_4f1c2a9e8b7d6c5a4e3f",
+                    "status": "active",
+                    "accounts": {},
+                    "grants": [
+                      {
+                        "system": "forge",
+                        "resource": "SuperJackfruitLabs/*",
+                        "verbs": [
+                          "read",
+                          "comment",
+                          "propose"
+                        ],
+                        "expiresAt": "2026-12-31T23:59:59+05:30",
+                        "source": "post:engineering"
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "why": "an individual grant with no expiry",
+              "body": {
+                "policyVersion": 7,
+                "generatedAt": "2026-12-13T09:30:00Z",
+                "principals": [
+                  {
+                    "principal": "prn_4f1c2a9e8b7d6c5a4e3f",
+                    "status": "active",
+                    "accounts": {
+                      "forge": "coder-kai"
+                    },
+                    "grants": [
+                      {
+                        "system": "forge",
+                        "resource": "SuperJackfruitLabs/*",
+                        "verbs": [
+                          "read",
+                          "comment",
+                          "propose"
+                        ],
+                        "expiresAt": null,
+                        "source": "post:engineering"
+                      },
+                      {
+                        "system": "github",
+                        "resource": "SuperJackfruitLabs/treaty",
+                        "verbs": [
+                          "read",
+                          "publish"
+                        ],
+                        "expiresAt": null,
+                        "source": "grant:jan-review"
+                      }
+                    ]
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      }
     }
   }
 }
