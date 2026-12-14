@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/catalog"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/localstate"
@@ -142,6 +143,10 @@ func doctorChecks() []check {
 		} else {
 			out = append(out, check{ok: true, label: "daemon socket", note: "not running; `stk run` works without it"})
 		}
+	}
+
+	if cfg.Access() != nil {
+		out = append(out, accessCheck(daemonAccessStatus, time.Now()))
 	}
 
 	// The leak check: the invariant, asserted rather than claimed.

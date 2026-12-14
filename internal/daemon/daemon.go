@@ -53,6 +53,8 @@ var Methods = []string{
 	// reload re-reads the operator's policy file; it returns only service
 	// names and an error string.
 	"reload",
+	// access.status returns the grants cache's policy version and refresh time, nothing else.
+	"access.status",
 }
 
 // OperatorMethods are the methods only an operator uid may call. An agent uid

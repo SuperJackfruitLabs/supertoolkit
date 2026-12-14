@@ -217,6 +217,7 @@ func Command(args []string, version string) error {
 	svc.ProxyAddr, svc.CAPath, svc.ServerProxyKey = sess.Addr, sess.CAPath, sess.Broker.ServerProxyKey
 	rl := sess.NewReloader(localstate.ConfigPath(), live, store)
 	svc.Reload = rl.Reload
+	svc.AccessStatus = sess.Access.Status
 
 	if sa.localCommandsSocket != "" {
 		lc, err := listenLocalCommands(sa.localCommandsSocket, sa.localCommandsMode)

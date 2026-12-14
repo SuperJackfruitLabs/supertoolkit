@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/SuperJackfruitLabs/supertoolkit/internal/access"
 	"io"
 	"net/http"
 	"sync"
@@ -46,6 +47,8 @@ type Service struct {
 	ChildEnvFor func(server string) []string
 	// Reload re-reads the policy file; nil where reloading is not offered.
 	Reload func() livepolicy.Result
+	// AccessStatus says what the grants cache last loaded; nil where there is none.
+	AccessStatus func() access.Status
 
 	// obs is the durable audit, for rows the proxy does not write: decisions
 	// on a fronted server's direct tool calls.
@@ -183,6 +186,16 @@ func (s *Service) Handle(uid int, r daemon.Request) daemon.Response {
 			"pending":   len(s.Queue.Pending()),
 			"tools":     mcp.ToolNames,
 		})
+		return daemon.Response{Result: out}
+	case "access.status":
+		// The refresh age and policy version, never the credential or a grant.
+		if s.AccessStatus == nil {
+			return daemon.Response{Error: "this process holds no access grants"}
+		}
+		out, _ := json.Marshal(struct {
+			access.Status
+			Configured bool `json:"configured"`
+		}{s.AccessStatus(), s.live.Config().Access() != nil})
 		return daemon.Response{Result: out}
 	case "reload":
 		// Subject to the same socket gates as every method: the file mode and
