@@ -84,7 +84,7 @@ func newRigWithObserver(t *testing.T, mk func(*policy.Config) broker.Observer) *
 		obs = mk(cfg)
 	}
 	b, err := broker.New(broker.Options{
-		Config: cfg, CA: ca, Secrets: store.Get, Observer: obs,
+		Config: cfg, CA: ca, Secrets: sharedSlot(store), Observer: obs,
 		Upstream: &http.Transport{
 			TLSClientConfig: &tls.Config{RootCAs: provCA.Pool()},
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
@@ -205,4 +205,10 @@ func TestChildFailsClosedWhenTheBrokerIsDown(t *testing.T) {
 		t.Fatalf("the provider was reached despite the broker being down: %q", authz)
 	default:
 	}
+}
+
+// sharedSlot is a secret source over the store's shared credentials, as every rig before
+// per-agent credentials used: the principal is ignored.
+func sharedSlot(store *credential.Store) broker.SecretSource {
+	return func(service, _ string) (string, error) { return store.Get(service) }
 }

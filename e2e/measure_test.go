@@ -92,7 +92,7 @@ func newMeasureRig(t *testing.T, handler http.Handler, clientAuth tls.ClientAuth
 		return (&net.Dialer{}).DialContext(ctx, network, addr)
 	}
 	b, err := broker.New(broker.Options{
-		Config: cfg, CA: ca, Secrets: store.Get,
+		Config: cfg, CA: ca, Secrets: sharedSlot(store),
 		Upstream: &http.Transport{
 			TLSClientConfig:   &tls.Config{RootCAs: provCA.Pool()},
 			DialContext:       dial,

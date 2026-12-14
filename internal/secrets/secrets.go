@@ -222,11 +222,25 @@ func Refreshable(store *credential.Store, service string) bool {
 // this path at all. One switch, dispatching on the catalogue's declared
 // operation, so `stk run` and `stk serve` cannot drift apart about what a
 // scheme means.
-func SecretSource(cfg *policy.Config, store *credential.Store, acqs *Acquirers) func(string) (string, error) {
-	return func(service string) (string, error) {
+//
+// principal is "" for the shared credential. For a service governed by grants
+// it names the agent: its own credential (credential.PrincipalSlot) when one is
+// stored, otherwise the shared one. Any other service has no per-agent
+// credential and always gets the shared one.
+func SecretSource(cfg *policy.Config, store *credential.Store, acqs *Acquirers) func(service, principal string) (string, error) {
+	return func(service, principal string) (string, error) {
 		svc, ok := cfg.Service(service)
 		if !ok {
 			return "", fmt.Errorf("unknown service %q", service)
+		}
+		if principal != "" && svc.System() != "" {
+			slot, err := credential.PrincipalSlot(service, principal)
+			if err != nil {
+				return "", err
+			}
+			if store.Has(slot) {
+				return store.Get(slot)
+			}
 		}
 		// A credential that carries a refresh token renews itself, whatever the
 		// catalogue says its scheme is. A device-granted GitHub token is a

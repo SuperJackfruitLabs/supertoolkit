@@ -107,7 +107,7 @@ func TestAppForgeCacheFollowsRepositoryScope(t *testing.T) {
 	client := &http.Client{Transport: f.transport()}
 	token := func(repos string) string {
 		cfg := appConfig(t, repos)
-		tok, err := SecretSource(cfg, store, NewAcquirers(cfg, store, client))("ghe-app")
+		tok, err := SecretSource(cfg, store, NewAcquirers(cfg, store, client))("ghe-app", "")
 		if err != nil {
 			t.Fatal(err)
 		}

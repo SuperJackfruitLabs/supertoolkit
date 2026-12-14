@@ -116,7 +116,7 @@ func forgeRigWith(t *testing.T, scheme, tail string, mk func(*policy.Config) bro
 		obs = mk(cfg)
 	}
 	b, err := broker.New(broker.Options{
-		Config: cfg, CA: ca, Secrets: store.Get, Observer: obs,
+		Config: cfg, CA: ca, Secrets: sharedSlot(store), Observer: obs,
 		Upstream: &http.Transport{
 			TLSClientConfig: &tls.Config{RootCAs: provCA.Pool()},
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {

@@ -26,6 +26,15 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
   `access:` block does not list. `stk revoke <service> --principal prn_…` (or `stk forget`) deletes
   only that agent's credential, locally.
 
+- A request to a service governed by grants must carry one agent's placeholder,
+  `stk:ref:<service>:v1:prn_…`. The broker refuses a bare or malformed one (`access:no-principal`)
+  and an agent the `access:` block does not list (`access:unknown-principal`) before any
+  credential is read, then lets the preset and `rules:` decide, then the agent's grants for the
+  request's verb on its repository (`access:no-grant`, `access:no-verb`); grants never widen the
+  preset. An allowed request goes out with the agent's own credential, or the shared one when it
+  has none. A broker with no grants to decide with refuses the service (`access:not-configured`).
+  Services without `system:` are unchanged, and ignore an agent suffix on their placeholder.
+
 ## v0.0.11 — 2026-12-10
 
 - A broker that is still running when its certificate authority expires now closes each

@@ -139,6 +139,6 @@ func appVerifyInput(name string, store *credential.Store) (*verify.AppInput, err
 			}
 			return credential.MintJWT(m, map[string]any{"iss": m[credential.FieldAppID]}, 9*time.Minute)
 		},
-		InstallationToken: func() (string, error) { return source(name) },
+		InstallationToken: func() (string, error) { return source(name, "") },
 	}, nil
 }

@@ -101,7 +101,7 @@ servers:
 	}
 	brokerCA, _ := broker.NewCA("broker", time.Hour)
 	b, err := broker.New(broker.Options{
-		Config: cfg, CA: brokerCA, Secrets: func(string) (string, error) { return "", fmt.Errorf("none") },
+		Config: cfg, CA: brokerCA, Secrets: func(string, string) (string, error) { return "", fmt.Errorf("none") },
 		Upstream: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: originCA.Pool()}},
 		Resolve: func(_ context.Context, host string) ([]netip.Addr, error) {
 			if host == "public.test" {

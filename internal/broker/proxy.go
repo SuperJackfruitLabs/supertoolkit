@@ -37,8 +37,10 @@ import (
 )
 
 // SecretSource hands the broker a credential for one service. It is the only
-// inbound path for a secret, and it is never exposed to a caller.
-type SecretSource func(service string) (string, error)
+// inbound path for a secret, and it is never exposed to a caller. principal is
+// "" for the shared credential; for a service governed by grants it names the
+// agent, whose own credential is used when it has one, the shared one otherwise.
+type SecretSource func(service, principal string) (string, error)
 
 // Stats are the broker's own counters. They are the authoritative record of what
 // happened: a client's status code cannot distinguish a bypass from a bad
@@ -70,6 +72,10 @@ type Record struct {
 	// Addr is the address actually dialled for an egress decision: the
 	// evidence that what was decided is what was connected to.
 	Addr string
+	// Principal is the agent a request to a service governed by grants named,
+	// and PolicyVersion the version of the grants that decided it.
+	Principal     string
+	PolicyVersion int
 }
 
 // Record kinds.
@@ -103,6 +109,8 @@ type Broker struct {
 	audit   []Record
 
 	observer Observer
+	// access decides services governed by grants; nil is standalone.
+	access AccessDecider
 
 	// proxyKey gates use of the broker. Never logged, recorded or returned.
 	proxyKey string
@@ -148,6 +156,10 @@ type Options struct {
 	// Empty means a random one for this broker's lifetime: a server's credential then stops
 	// working when the broker restarts.
 	IdentityKey string
+	// Access decides requests to a service governed by grants (`system:`): the
+	// agent the placeholder names, and its grants. Nil is standalone, today's
+	// behaviour; a governed service is then refused, never forwarded.
+	Access AccessDecider
 }
 
 // ProxyURL is the proxy address a caller uses when ProxyKey is set.
@@ -172,6 +184,7 @@ func New(o Options) (*Broker, error) {
 		ca: o.CA, src: o.Secrets,
 		log:      o.Logger,
 		observer: o.Observer,
+		access:   o.Access,
 		proxyKey: o.ProxyKey,
 		upstream: o.Upstream,
 		dial:     o.Dial,
@@ -298,10 +311,6 @@ func (b *Broker) Reload(cfg *policy.Config) error {
 	b.snap.Store(snap)
 	return nil
 }
-
-// Placeholder is the worthless stand-in a client carries instead of a
-// credential. It is safe for an agent to read: it means nothing off this host.
-func Placeholder(service string) string { return "stk:ref:" + service + ":v1" }
 
 // Stats snapshots the counters.
 func (b *Broker) Stats() Stats {
@@ -678,6 +687,17 @@ See docs/limitations.md.
 	// the credential to be read, let alone sent. A forge service is decided by its rules, and a
 	// forge service without a rule set is refused, never forwarded. Every other service is
 	// decided by its capability policy, so `approval` and `deny` hold on this path too.
+	// A service governed by grants first needs a configured agent named in its placeholder; no
+	// credential is read for any other.
+	principal, governed := "", svc.System() != ""
+	if governed {
+		p, d, ok := b.accessIdentify(r, svc)
+		principal, rec.Principal, rec.PolicyVersion = p, p, d.PolicyVersion
+		if !ok {
+			b.refuse(w, rec, d.Rule, d.Reason)
+			return
+		}
+	}
 	var id, reason string
 	var allowed bool
 	if svc.Entry().Forge != nil {
@@ -688,13 +708,17 @@ See docs/limitations.md.
 	// The rule that allowed a request is evidence too, not only a denial's.
 	rec.Rule = id
 	if !allowed {
-		b.denied.Add(1)
-		rec.Status = "403 denied: " + id
-		b.record(rec)
-		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		w.WriteHeader(http.StatusForbidden)
-		fmt.Fprintf(w, "supertoolkit denied this request: rule %s (%s). Nothing was sent.\n", id, reason)
+		b.refuse(w, rec, id, reason)
 		return
+	}
+	// Then the agent's grants, which can only narrow what the local rules allowed.
+	if governed {
+		d := b.accessDecide(r, svc, principal)
+		rec.Rule, rec.PolicyVersion = d.Rule, d.PolicyVersion
+		if !d.Allow {
+			b.refuse(w, rec, d.Rule, d.Reason)
+			return
+		}
 	}
 
 	// The secret source reads the caller's shared policy holder, not this
@@ -711,7 +735,7 @@ See docs/limitations.md.
 	// its audit record only: the secret source is never consulted and nothing
 	// is injected, so the request goes upstream exactly as the client sent it.
 	if entry.Auth != catalog.AuthNone {
-		secret, err := b.src(svc.Name)
+		secret, err := b.src(svc.Name, principal)
 		if err != nil {
 			rec.Status = "no credential: " + err.Error()
 			b.record(rec)
@@ -782,6 +806,17 @@ See docs/limitations.md.
 			w.Header().Set(k, v)
 		}
 	}
+}
+
+// refuse records and answers a denied request: 403, the rule and its reason, nothing sent.
+func (b *Broker) refuse(w http.ResponseWriter, rec Record, id, reason string) {
+	b.denied.Add(1)
+	rec.Rule = id
+	rec.Status = "403 denied: " + id
+	b.record(rec)
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusForbidden)
+	fmt.Fprintf(w, "supertoolkit denied this request: rule %s (%s). Nothing was sent.\n", id, reason)
 }
 
 // GraphQLRuleID names the built-in deny on a forge's GraphQL endpoint.

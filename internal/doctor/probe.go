@@ -264,7 +264,7 @@ func newProbeRigKeyed(home string, keyed bool) (*probeRig, error) {
 		Intercept: []string{probeHost},
 		// A value that is not a credential and never was: the probe proves
 		// substitution happened without a real secret being anywhere near it.
-		Secrets: func(string) (string, error) { return probeSecret, nil },
+		Secrets: func(string, string) (string, error) { return probeSecret, nil },
 		Upstream: &http.Transport{
 			TLSClientConfig: &tls.Config{RootCAs: provCA.Pool()},
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {

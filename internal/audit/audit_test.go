@@ -110,7 +110,7 @@ func TestAuditNeverContainsTheSecretOnADeniedRequest(t *testing.T) {
 	}
 	b, err := broker.New(broker.Options{
 		Config: cfg, CA: ca, Observer: obs,
-		Secrets: func(string) (string, error) { fetched.Add(1); return secret, nil },
+		Secrets: func(string, string) (string, error) { fetched.Add(1); return secret, nil },
 	})
 	if err != nil {
 		t.Fatal(err)

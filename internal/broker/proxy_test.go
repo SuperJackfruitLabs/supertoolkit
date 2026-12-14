@@ -172,7 +172,7 @@ func newFixtureKey(t *testing.T, cfgBody, proxyKey string) *fixture {
 	b, err := New(Options{
 		Config: cfg, CA: brokerCA, ProxyKey: proxyKey,
 		Logger:   slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
-		Secrets:  func(string) (string, error) { secretCalls.Add(1); return theSecret, nil },
+		Secrets:  func(string, string) (string, error) { secretCalls.Add(1); return theSecret, nil },
 		Upstream: upstream,
 		Dial: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			tunnelHits++

@@ -64,7 +64,7 @@ func newBuiltinRig(t *testing.T, service, capabilities string) *builtinRig {
 	t.Cleanup(up.CloseIdleConnections)
 	r.b, err = New(Options{
 		Config: cfg, CA: ca, Upstream: up,
-		Secrets: func(string) (string, error) { r.secretCalls.Add(1); return theSecret, nil },
+		Secrets: func(string, string) (string, error) { r.secretCalls.Add(1); return theSecret, nil },
 	})
 	if err != nil {
 		t.Fatal(err)

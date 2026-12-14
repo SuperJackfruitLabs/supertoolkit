@@ -1,0 +1,514 @@
+package broker
+
+import (
+	"context"
+	"crypto/tls"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/SuperJackfruitLabs/supertoolkit/internal/access"
+	"github.com/SuperJackfruitLabs/supertoolkit/internal/rules"
+)
+
+// Principals of the access fixture. prnOwn has a credential of its own, prnShared has none, prnRead
+// holds read only; prnStranger is in no access block.
+const (
+	prnOwn      = "prn_aaaaaaaaaaaaaaaaaaaa"
+	prnShared   = "prn_bbbbbbbbbbbbbbbbbbbb"
+	prnRead     = "prn_cccccccccccccccccccc"
+	prnStranger = "prn_dddddddddddddddddddd"
+
+	sharedFake = "forge_shared_credential_0001"
+	ownFake    = "forge_own_credential_aaaa"
+	plainFake  = "plain_credential_0002"
+)
+
+// accessGrants is the fake accounts' answer: propose on acme/* for prnOwn and prnShared, read on
+// acme/* for prnRead.
+var accessGrants = fmt.Sprintf(`{"policyVersion":7,"generatedAt":"2026-12-14T10:00:00Z","principals":[
+{"principal":%q,"status":"active","accounts":{},"grants":[{"system":"forge","resource":"acme/*","verbs":["propose"],"expiresAt":null,"source":"post:engineering"}]},
+{"principal":%q,"status":"active","accounts":{},"grants":[{"system":"forge","resource":"acme/*","verbs":["propose"],"expiresAt":null,"source":"post:engineering"}]},
+{"principal":%q,"status":"active","accounts":{},"grants":[{"system":"forge","resource":"acme/*","verbs":["read"],"expiresAt":null,"source":"post:readers"}]}]}`,
+	prnOwn, prnShared, prnRead)
+
+// governedPolicy is a governed forge (preset maintain, plus a DELETE rule so a request with no verb
+// passes the local rules) beside an ordinary forge on another host.
+func governedPolicy(accounts, preset string) string {
+	return `workspace: test
+access:
+  accounts: ` + accounts + `
+  principals: [` + prnOwn + `, ` + prnShared + `, ` + prnRead + `]
+services:
+  forge:
+    kind: forge
+    provider: forgejo
+    host: forge.example.test
+    scheme: bearer
+    env_var: FORGE_TOKEN
+    system: forge
+    preset: ` + preset + `
+    rules:
+      - allow: "DELETE /repos/{owner}/{repo}"
+  plain:
+    kind: forge
+    provider: forgejo
+    host: plain.example.test
+    scheme: bearer
+    env_var: PLAIN_TOKEN
+    repositories: [acme/web]
+    preset: read
+`
+}
+
+// upstreamHit is one request the fake forge received.
+type upstreamHit struct{ Host, Method, Path, Auth string }
+
+type accessRig struct {
+	broker *Broker
+	client *http.Client
+	mu     sync.Mutex
+	hits   []upstreamHit
+	// srcCalls are the (service, principal) pairs the secret source was asked for.
+	srcCalls []string
+}
+
+func (r *accessRig) upstream() []upstreamHit {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]upstreamHit(nil), r.hits...)
+}
+
+func (r *accessRig) sources() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.srcCalls...)
+}
+
+// newAccessRig builds a broker over governedPolicy with a real access.Cache loaded from a fake
+// accounts server. withAccess false leaves Options.Access nil.
+func newAccessRig(t *testing.T, preset string, withAccess bool) *accessRig {
+	t.Helper()
+	accounts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, accessGrants)
+	}))
+	t.Cleanup(accounts.Close)
+	cfg := loadCfg(t, governedPolicy(accounts.URL, preset))
+
+	rig := &accessRig{}
+	providerCA, err := NewCA("access provider CA", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prov := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			rig.mu.Lock()
+			rig.hits = append(rig.hits, upstreamHit{r.Host, r.Method, r.URL.EscapedPath(), r.Header.Get("Authorization")})
+			rig.mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]string{"ok": "yes"})
+		}),
+		TLSConfig: &tls.Config{GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			return providerCA.leafFor(h.ServerName)
+		}},
+		ReadHeaderTimeout: 10 * time.Second,
+	}
+	provLn, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = prov.ServeTLS(provLn, "", "") }()
+	t.Cleanup(func() { _ = prov.Close() })
+
+	secrets := map[string]string{"forge": sharedFake, "forge@" + prnOwn: ownFake, "plain": plainFake}
+	opts := Options{
+		Config: cfg,
+		Secrets: func(service, principal string) (string, error) {
+			rig.mu.Lock()
+			rig.srcCalls = append(rig.srcCalls, service+"|"+principal)
+			rig.mu.Unlock()
+			if s, ok := secrets[service+"@"+principal]; ok && principal != "" {
+				return s, nil
+			}
+			if s, ok := secrets[service]; ok {
+				return s, nil
+			}
+			return "", fmt.Errorf("no credential for %s", service)
+		},
+		Upstream: &http.Transport{
+			TLSClientConfig: &tls.Config{RootCAs: providerCA.Pool(), MinVersion: tls.VersionTLS12},
+			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return (&net.Dialer{}).DialContext(ctx, network, provLn.Addr().String())
+			},
+		},
+	}
+	if withAccess {
+		a := cfg.Access()
+		cache := access.NewCache(access.Options{
+			BaseURL: a.Accounts, Principals: a.Principals,
+			Credential: func() (string, error) { return "svc_fake:not-a-real-secret", nil },
+		})
+		if err := cache.Refresh(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		opts.Access = cache
+	}
+	opts.CA, err = NewCA("access broker CA", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := New(opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = b.Serve(ln) }()
+	t.Cleanup(func() { _ = ln.Close() })
+	pu, _ := url.Parse("http://" + ln.Addr().String())
+	rig.broker = b
+	rig.client = &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{
+		Proxy: http.ProxyURL(pu), TLSClientConfig: &tls.Config{RootCAs: opts.CA.Pool(), MinVersion: tls.VersionTLS12},
+	}}
+	return rig
+}
+
+// send makes one request with authorization "Bearer <placeholder>" and returns status and body.
+func (r *accessRig) send(t *testing.T, method, host, path, placeholder string) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequestWithContext(context.Background(), method, "https://"+host+path, strings.NewReader(""))
+	req.Header.Set("Authorization", "Bearer "+placeholder)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := r.client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(body)
+}
+
+func (r *accessRig) lastRecord(t *testing.T) Record {
+	t.Helper()
+	recs := r.broker.Audit()
+	if len(recs) == 0 {
+		t.Fatal("no audit record")
+	}
+	return recs[len(recs)-1]
+}
+
+// refused asserts a 403 naming rule, that the upstream saw nothing, and that no credential was read.
+func (r *accessRig) refused(t *testing.T, status int, body, rule string) {
+	t.Helper()
+	if status != http.StatusForbidden || !strings.Contains(body, "rule "+rule+" (") || !strings.HasSuffix(strings.TrimSpace(body), "Nothing was sent.") {
+		t.Fatalf("got %d %q, want 403 by rule %s", status, body, rule)
+	}
+	if hits := r.upstream(); len(hits) != 0 {
+		t.Fatalf("the forge received %+v for a refused request", hits)
+	}
+	if calls := r.sources(); len(calls) != 0 {
+		t.Fatalf("the secret source was read (%v) for a refused request", calls)
+	}
+	if rec := r.lastRecord(t); rec.Rule != rule || !strings.HasPrefix(rec.Status, "403") {
+		t.Fatalf("record = %+v, want a 403 by %s", rec, rule)
+	}
+}
+
+func TestGovernedForwardsWithThePrincipalsOwnCredential(t *testing.T) {
+	r := newAccessRig(t, "maintain", true)
+	st, body := r.send(t, "POST", "forge.example.test", "/api/v1/repos/acme/web/pulls", PlaceholderFor("forge", prnOwn))
+	if st != 200 {
+		t.Fatalf("POST pulls = %d %q, want 200", st, body)
+	}
+	hits := r.upstream()
+	if len(hits) != 1 || hits[0].Auth != "Bearer "+ownFake {
+		t.Fatalf("the forge saw %+v, want one request with the principal's own credential", hits)
+	}
+	if calls := r.sources(); len(calls) != 1 || calls[0] != "forge|"+prnOwn {
+		t.Fatalf("secret source calls = %v, want one for forge as %s", calls, prnOwn)
+	}
+	rec := r.lastRecord(t)
+	if rec.Principal != prnOwn || rec.PolicyVersion != 7 || rec.Rule != "access:post:engineering" {
+		t.Fatalf("record = %+v, want principal %s, policy version 7 and the access rule", rec, prnOwn)
+	}
+	for _, v := range []string{rec.Status, rec.AuthzFP, rec.Injected, rec.Rule, rec.Path} {
+		if strings.Contains(v, ownFake) {
+			t.Fatal("the record carries the credential")
+		}
+	}
+}
+
+func TestGovernedFallsBackToTheSharedCredential(t *testing.T) {
+	r := newAccessRig(t, "maintain", true)
+	st, body := r.send(t, "POST", "forge.example.test", "/api/v1/repos/acme/web/pulls", PlaceholderFor("forge", prnShared))
+	if st != 200 {
+		t.Fatalf("POST pulls = %d %q, want 200", st, body)
+	}
+	if hits := r.upstream(); len(hits) != 1 || hits[0].Auth != "Bearer "+sharedFake {
+		t.Fatalf("the forge saw %+v, want the shared credential", hits)
+	}
+	if rec := r.lastRecord(t); rec.Principal != prnShared || rec.PolicyVersion != 7 {
+		t.Fatalf("record = %+v", rec)
+	}
+}
+
+func TestGovernedRefusesABarePlaceholder(t *testing.T) {
+	r := newAccessRig(t, "maintain", true)
+	st, body := r.send(t, "GET", "forge.example.test", "/api/v1/repos/acme/web", Placeholder("forge"))
+	r.refused(t, st, body, "access:no-principal")
+}
+
+func TestGovernedRefusesAMalformedOrForeignPlaceholder(t *testing.T) {
+	for name, ph := range map[string]string{
+		"short suffix":     Placeholder("forge") + ":prn_abc",
+		"upper hex":        Placeholder("forge") + ":prn_AAAAAAAAAAAAAAAAAAAA",
+		"not a principal":  Placeholder("forge") + ":someone",
+		"another service":  PlaceholderFor("plain", prnOwn),
+		"trailing garbage": PlaceholderFor("forge", prnOwn) + "x",
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newAccessRig(t, "maintain", true)
+			st, body := r.send(t, "GET", "forge.example.test", "/api/v1/repos/acme/web", ph)
+			r.refused(t, st, body, "access:no-principal")
+		})
+	}
+}
+
+func TestGovernedRefusesAnUnknownPrincipalWithoutTouchingACredential(t *testing.T) {
+	r := newAccessRig(t, "maintain", true)
+	st, body := r.send(t, "GET", "forge.example.test", "/api/v1/repos/acme/web", PlaceholderFor("forge", prnStranger))
+	r.refused(t, st, body, "access:unknown-principal")
+	if rec := r.lastRecord(t); rec.Principal != prnStranger || rec.PolicyVersion != 7 {
+		t.Fatalf("record = %+v, want the claimed principal and the policy version", rec)
+	}
+}
+
+func TestGovernedReadOnlyPrincipalReadsButCannotPropose(t *testing.T) {
+	r := newAccessRig(t, "maintain", true)
+	st, body := r.send(t, "POST", "forge.example.test", "/api/v1/repos/acme/web/pulls", PlaceholderFor("forge", prnRead))
+	r.refused(t, st, body, "access:no-grant")
+	if rec := r.lastRecord(t); rec.Principal != prnRead || rec.PolicyVersion != 7 {
+		t.Fatalf("record = %+v", rec)
+	}
+	st, body = r.send(t, "GET", "forge.example.test", "/api/v1/repos/acme/web/pulls", PlaceholderFor("forge", prnRead))
+	if st != 200 {
+		t.Fatalf("GET pulls = %d %q, want 200", st, body)
+	}
+	if hits := r.upstream(); len(hits) != 1 || hits[0].Auth != "Bearer "+sharedFake {
+		t.Fatalf("the forge saw %+v", hits)
+	}
+}
+
+func TestGovernedGrantsNeverWidenThePreset(t *testing.T) {
+	r := newAccessRig(t, "read", true)
+	st, body := r.send(t, "POST", "forge.example.test", "/api/v1/repos/acme/web/pulls", PlaceholderFor("forge", prnOwn))
+	r.refused(t, st, body, rules.IDDefaultDeny)
+	if rec := r.lastRecord(t); rec.Principal != prnOwn || rec.PolicyVersion != 7 {
+		t.Fatalf("a local deny's record = %+v, want the principal and policy version too", rec)
+	}
+}
+
+func TestGovernedMergeIsRefusedByGrantsAfterThePresetAllowsIt(t *testing.T) {
+	r := newAccessRig(t, "maintain", true)
+	st, body := r.send(t, "POST", "forge.example.test", "/api/v1/repos/acme/web/pulls/3/merge", PlaceholderFor("forge", prnOwn))
+	r.refused(t, st, body, "access:no-grant")
+}
+
+func TestGovernedRequestWithNoVerbIsRefused(t *testing.T) {
+	r := newAccessRig(t, "maintain", true)
+	st, body := r.send(t, "DELETE", "forge.example.test", "/api/v1/repos/acme/web", PlaceholderFor("forge", prnOwn))
+	r.refused(t, st, body, "access:no-verb")
+}
+
+func TestGovernedIdentityRequest(t *testing.T) {
+	r := newAccessRig(t, "maintain", true)
+	st, body := r.send(t, "GET", "forge.example.test", "/api/v1/user", PlaceholderFor("forge", prnShared))
+	if st != 200 {
+		t.Fatalf("GET /user = %d %q, want 200", st, body)
+	}
+	if rec := r.lastRecord(t); rec.Rule != "access:identity" || rec.Principal != prnShared {
+		t.Fatalf("record = %+v", rec)
+	}
+
+	r = newAccessRig(t, "maintain", true)
+	st, body = r.send(t, "GET", "forge.example.test", "/api/v1/user", PlaceholderFor("forge", prnStranger))
+	r.refused(t, st, body, "access:unknown-principal")
+}
+
+func TestGovernedWithoutAnAccessDeciderFailsClosed(t *testing.T) {
+	r := newAccessRig(t, "maintain", false)
+	st, body := r.send(t, "GET", "forge.example.test", "/api/v1/repos/acme/web", PlaceholderFor("forge", prnOwn))
+	r.refused(t, st, body, "access:not-configured")
+}
+
+func TestNonGovernedServiceIgnoresThePrincipal(t *testing.T) {
+	for _, ph := range []string{Placeholder("plain"), PlaceholderFor("plain", prnOwn), PlaceholderFor("plain", prnStranger)} {
+		t.Run(ph, func(t *testing.T) {
+			r := newAccessRig(t, "maintain", true)
+			st, body := r.send(t, "GET", "plain.example.test", "/api/v1/repos/acme/web", ph)
+			if st != 200 {
+				t.Fatalf("GET = %d %q, want 200", st, body)
+			}
+			if hits := r.upstream(); len(hits) != 1 || hits[0].Auth != "Bearer "+plainFake {
+				t.Fatalf("the forge saw %+v, want the service's credential", hits)
+			}
+			if calls := r.sources(); len(calls) != 1 || calls[0] != "plain|" {
+				t.Fatalf("secret source calls = %v, want the shared slot only", calls)
+			}
+			rec := r.lastRecord(t)
+			if rec.Principal != "" || rec.PolicyVersion != 0 || rec.Rule != "preset:read#2" {
+				t.Fatalf("record = %+v, want no principal and the preset's rule", rec)
+			}
+		})
+	}
+}
+
+func TestParsePlaceholderRoundTrips(t *testing.T) {
+	for _, c := range []struct{ service, principal string }{
+		{"forge", prnOwn}, {"forge-main", ""}, {"a.b_c", prnRead},
+	} {
+		for _, scheme := range []string{"Bearer ", "token ", ""} {
+			s, p, ok := ParsePlaceholder(scheme + PlaceholderFor(c.service, c.principal))
+			if !ok || s != c.service || p != c.principal {
+				t.Fatalf("ParsePlaceholder(%q) = %q, %q, %v", scheme+PlaceholderFor(c.service, c.principal), s, p, ok)
+			}
+		}
+	}
+	if PlaceholderFor("forge", "") != Placeholder("forge") {
+		t.Fatal("PlaceholderFor with no principal must be the plain placeholder")
+	}
+	if got := PlaceholderFor("forge", prnOwn); got != "stk:ref:forge:v1:"+prnOwn {
+		t.Fatalf("PlaceholderFor = %q", got)
+	}
+	for _, bad := range []string{
+		"", "Bearer", "Bearer x", "Bearer stk:ref:", "Bearer stk:ref::v1",
+		"Bearer stk:ref:forge:v1:prn_abc", "Bearer stk:ref:forge:v1:prn_aaaaaaaaaaaaaaaaaaaaa",
+		"Bearer stk:ref:forge:v1:prn_AAAAAAAAAAAAAAAAAAAA", "Bearer stk:ref:forge:v1:prn_gggggggggggggggggggg",
+		"Bearer stk:ref:forge:v1:usr_aaaaaaaaaaaaaaaaaaaa", "Bearer stk:ref:forge:v2", "Bearer stk:ref:forge:v1:",
+		"Bearer stk:ref:forge:v1:" + prnOwn + " extra",
+	} {
+		if _, _, ok := ParsePlaceholder(bad); ok {
+			t.Fatalf("ParsePlaceholder(%q) ok, want refused", bad)
+		}
+	}
+}
+
+// The closed-repo set comes from the forge's topic search, every page, keeping only repos whose
+// topics contain exactly agents-closed.
+func TestForgeClosedReposReadsEveryPageAndExactTopics(t *testing.T) {
+	cfg := loadCfg(t, governedPolicy("https://accounts.example.test", "read"))
+	svc, _ := cfg.Service("forge")
+	type repo struct {
+		FullName string   `json:"full_name"`
+		Topics   []string `json:"topics"`
+	}
+	var pages []string
+	var auths []string
+	var mu sync.Mutex
+	page1 := []repo{{"Acme/Secret", []string{"agents-closed"}}, {"acme/later", []string{"agents-closed-later"}}}
+	for i := 0; i < 48; i++ {
+		page1 = append(page1, repo{fmt.Sprintf("acme/r%d", i), []string{"misc"}})
+	}
+	page2 := []repo{{"other/vault", []string{"x", "agents-closed"}}}
+	client := forgeTLS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		pages = append(pages, r.URL.Path+"?"+r.URL.RawQuery)
+		auths = append(auths, r.Header.Get("Authorization"))
+		mu.Unlock()
+		data := []repo{}
+		switch r.URL.Query().Get("page") {
+		case "1":
+			data = page1
+		case "2":
+			data = page2
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": data})
+	}))
+	src := func(service, principal string) (string, error) {
+		if service != "forge" || principal != "" {
+			t.Errorf("source asked for %q/%q, want the shared forge slot", service, principal)
+		}
+		return sharedFake, nil
+	}
+	closed, err := ForgeClosedRepos(context.Background(), svc, src, client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(closed) != 2 || !closed["acme/secret"] || !closed["other/vault"] || closed["acme/later"] {
+		t.Fatalf("closed = %v, want acme/secret and other/vault only", closed)
+	}
+	if len(pages) != 2 || !strings.HasPrefix(pages[0], "/api/v1/repos/search?") ||
+		!strings.Contains(pages[0], "q=agents-closed") || !strings.Contains(pages[0], "topic=true") ||
+		!strings.Contains(pages[0], "limit=50") || !strings.Contains(pages[1], "page=2") {
+		t.Fatalf("pages = %v", pages)
+	}
+	for _, a := range auths {
+		if a != "Bearer "+sharedFake {
+			t.Fatalf("authorization = %q, want the shared credential in the service's scheme", a)
+		}
+	}
+}
+
+func TestForgeClosedReposFailsOnARedirectOrABadAnswer(t *testing.T) {
+	cfg := loadCfg(t, governedPolicy("https://accounts.example.test", "read"))
+	svc, _ := cfg.Service("forge")
+	src := func(string, string) (string, error) { return sharedFake, nil }
+	for name, h := range map[string]http.HandlerFunc{
+		"redirect": func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "https://elsewhere.example.test/", http.StatusFound)
+		},
+		"500":      func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) },
+		"not json": func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "<html>") },
+		"oversize": func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = io.WriteString(w, `{"ok":true,"data":[`+strings.Repeat(" ", 3<<20)+`]}`)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			var hits atomic.Int64
+			client := forgeTLS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1); h(w, r) }))
+			if _, err := ForgeClosedRepos(context.Background(), svc, src, client); err == nil {
+				t.Fatal("want an error")
+			}
+			if hits.Load() != 1 {
+				t.Fatalf("the forge was asked %d times, want once (a redirect is not followed)", hits.Load())
+			}
+		})
+	}
+	failing := func(string, string) (string, error) { return "", fmt.Errorf("none") }
+	if _, err := ForgeClosedRepos(context.Background(), svc, failing, http.DefaultClient); err == nil {
+		t.Fatal("want an error when the shared credential is missing")
+	}
+}
+
+// forgeTLS serves h as forge.example.test with a certificate from a test CA, and returns a client
+// that trusts that CA and dials the server for every host.
+func forgeTLS(t *testing.T, h http.Handler) *http.Client {
+	t.Helper()
+	ca, err := NewCA("closed repos forge CA", time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewUnstartedServer(h)
+	srv.TLS = &tls.Config{GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		return ca.leafFor(hello.ServerName)
+	}}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+	return &http.Client{Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{RootCAs: ca.Pool(), MinVersion: tls.VersionTLS12},
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
+		},
+	}}
+}

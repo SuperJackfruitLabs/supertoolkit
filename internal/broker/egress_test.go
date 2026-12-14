@@ -129,7 +129,7 @@ func newEgressFixture(t *testing.T, cfgBody string) *egressFixture {
 	brokerCA, _ := NewCA("broker CA", time.Hour)
 	b, err := New(Options{
 		Config: cfg, CA: brokerCA,
-		Secrets:  func(string) (string, error) { return "", fmt.Errorf("no secrets here") },
+		Secrets:  func(string, string) (string, error) { return "", fmt.Errorf("no secrets here") },
 		Upstream: &http.Transport{TLSClientConfig: &tls.Config{RootCAs: originCA.Pool()}},
 		Dial:     dial, Resolve: resolve,
 	})

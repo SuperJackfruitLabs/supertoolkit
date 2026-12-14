@@ -218,6 +218,36 @@ services:
   named `access`: that name holds the accounts credential, stored with
   `stk connect access` (see [Connect](/connect/)).
 
+#### One placeholder per agent
+
+On a governed service every request must say which agent it is for. The agent
+carries `stk:ref:<service>:v1:<principal>` instead of the plain placeholder;
+`stk run --principal prn_…` and `stk env --principal prn_…` put it in the
+service's variable (every other service keeps its plain placeholder). The
+broker then decides in this order, and nothing is read from the store before
+the request is allowed:
+
+1. The placeholder names an agent of this service (`access:no-principal`
+   otherwise) that the `access:` block lists (`access:unknown-principal`).
+2. The preset and `rules:` decide as for any forge service. A local deny wins.
+3. The agent's grants decide the request's verb on its repository: a `GET` or
+   `HEAD` is `read`; opening or editing an issue or pull request is `propose`;
+   a comment or review is `comment`; a merge or release is `publish`; any other
+   write is `admin`. A grant never widens the preset (`access:no-grant`). A
+   read that names no repository, such as `GET /user`, needs only an active
+   agent. A request with no verb, such as `DELETE`, is refused
+   (`access:no-verb`).
+
+A broker with a governed service but no grants to decide with refuses its
+requests (`access:not-configured`). The allowed request goes out with the
+agent's own credential when one is stored (`stk connect <service> --principal
+prn_…`), and with the shared credential otherwise. Every row `stk audit`
+records for it carries the agent and the grants' policy version.
+
+An `owner/*` grant leaves out every repository the forge marks with the topic
+`agents-closed`, read from the forge's repository search with the shared
+credential; only a grant naming the repository exactly reaches it.
+
 ## A public endpoint, for policy and audit only
 
 `auth: none` declares a forge service that holds no credential. The broker never

@@ -99,7 +99,7 @@ func TestCurlThroughFixedListenerWithKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	b, err := broker.New(broker.Options{
-		Config: cfg, CA: ca, Secrets: store.Get, ProxyKey: proxyKey,
+		Config: cfg, CA: ca, Secrets: sharedSlot(store), ProxyKey: proxyKey,
 		Upstream: &http.Transport{
 			TLSClientConfig: &tls.Config{RootCAs: provCA.Pool()},
 			DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {

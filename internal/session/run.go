@@ -87,9 +87,9 @@ func StartWith(cfg *policy.Config, store *credential.Store, dir string, o Option
 		// The only inbound path for a secret, and the one place every scheme
 		// is dispatched: two of them acquire a short-lived token first. It
 		// reads the policy in force per call, so a reload reaches it.
-		Secrets: func(service string) (string, error) {
+		Secrets: func(service, principal string) (string, error) {
 			st := live.State()
-			return secrets.SecretSource(st.Cfg, store, st.Acqs)(service)
+			return secrets.SecretSource(st.Cfg, store, st.Acqs)(service, principal)
 		},
 		Observer: obs,
 		ProxyKey: o.Key, IdentityKey: identityKey,
