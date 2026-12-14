@@ -415,6 +415,7 @@ func TestForgeClosedReposReadsEveryPageAndExactTopics(t *testing.T) {
 	}
 	var pages []string
 	var auths []string
+	var served []int
 	var mu sync.Mutex
 	page1 := []repo{{"Acme/Secret", []string{"agents-closed"}}, {"acme/later", []string{"agents-closed-later"}}}
 	for i := 0; i < 48; i++ {
@@ -433,6 +434,9 @@ func TestForgeClosedReposReadsEveryPageAndExactTopics(t *testing.T) {
 		case "2":
 			data = page2
 		}
+		mu.Lock()
+		served = append(served, len(data))
+		mu.Unlock()
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": data})
 	}))
 	src := func(service, principal string) (string, error) {
@@ -452,6 +456,9 @@ func TestForgeClosedReposReadsEveryPageAndExactTopics(t *testing.T) {
 		!strings.Contains(pages[0], "q=agents-closed") || !strings.Contains(pages[0], "topic=true") ||
 		!strings.Contains(pages[0], "limit=50") || !strings.Contains(pages[1], "page=2") {
 		t.Fatalf("pages = %v", pages)
+	}
+	if len(served) != 3 || served[2] != 0 || !strings.Contains(pages[2], "page=3") {
+		t.Fatalf("pages served %v (%v): the read must end on an empty page", served, pages)
 	}
 	for _, a := range auths {
 		if a != "Bearer "+sharedFake {
@@ -519,8 +526,10 @@ func TestForgeClosedReposPagesUntilAnEmptyPage(t *testing.T) {
 	cfg := loadCfg(t, governedPolicy("https://accounts.example.test", "read"))
 	svc, _ := cfg.Service("forge")
 	src := func(string, string) (string, error) { return sharedFake, nil }
-	for _, withTotal := range []bool{false, true} {
-		t.Run(fmt.Sprintf("x-total-count=%v", withTotal), func(t *testing.T) {
+	// X-Total-Count never ends the read: a forge claiming 0, or fewer than it serves, must not
+	// hide page 2.
+	for _, total := range []string{"", "0", "10", "60"} {
+		t.Run("x-total-count="+total, func(t *testing.T) {
 			var asked []string
 			var mu sync.Mutex
 			client := forgeTLS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -537,8 +546,8 @@ func TestForgeClosedReposPagesUntilAnEmptyPage(t *testing.T) {
 				if page == "2" {
 					data[17] = map[string]any{"full_name": "acme/Deep", "topics": []string{"agents-closed"}}
 				}
-				if withTotal {
-					w.Header().Set("X-Total-Count", "60")
+				if total != "" {
+					w.Header().Set("X-Total-Count", total)
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": data})
 			}))
@@ -549,12 +558,8 @@ func TestForgeClosedReposPagesUntilAnEmptyPage(t *testing.T) {
 			if len(closed) != 1 || !closed["acme/deep"] {
 				t.Fatalf("closed = %v, want acme/deep from page 2", closed)
 			}
-			want := 3
-			if withTotal {
-				want = 2 // X-Total-Count says every repository has been read
-			}
-			if len(asked) != want {
-				t.Fatalf("pages asked = %v, want %d", asked, want)
+			if len(asked) != 3 || asked[2] != "3" {
+				t.Fatalf("pages asked = %v, want 1, 2 and the empty page 3", asked)
 			}
 		})
 	}
