@@ -248,3 +248,40 @@ func TestVerifyRefusesTheAccountsCredentialWithoutPointingAtConnect(t *testing.T
 		t.Fatalf("err = %v", err)
 	}
 }
+
+// --principal withdraws one agent's own credential, locally, and leaves the shared one.
+func TestRevokePrincipalForgetsOnlyThatAgentsSlot(t *testing.T) {
+	const prn = "prn_0123456789abcdef0123"
+	clitest.Rig(t, "workspace: test\n"+clitest.ForgeConfig)
+	slot, _ := credential.PrincipalSlot("forge-main", prn)
+	store := connected(t, slot, credential.Material{credential.FieldToken: "forge_agent_ZZ_fake"})
+	if err := store.Put("forge-main", "forge_shared_ZZ_fake"); err != nil {
+		t.Fatal(err)
+	}
+	for _, cmd := range []string{"revoke", "forget"} {
+		out := clitest.CaptureStdout(t, func() {
+			if err := Revoke([]string{"forge-main", "--principal", prn}); err != nil {
+				t.Fatalf("%s: %v", cmd, err)
+			}
+		})
+		if store.Has(slot) || !store.Has("forge-main") {
+			t.Fatalf("%s: slot stored %v, shared stored %v; want only the slot gone", cmd, store.Has(slot), store.Has("forge-main"))
+		}
+		if strings.Contains(out, "ZZ_fake") || !strings.Contains(out, "locally only") {
+			t.Fatalf("output = %q", out)
+		}
+		if err := Revoke([]string{"forge-main", "--principal", prn}); err == nil {
+			t.Fatal("a second forget of nothing succeeded")
+		}
+		if err := store.Put(slot, "forge_agent_ZZ_fake"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, args := range [][]string{
+		{"forge-main", "--principal", "prn_abc"}, {"forge-main", "--principal"}, {"access", "--principal", prn},
+	} {
+		if err := Revoke(args); err == nil {
+			t.Fatalf("Revoke(%v) accepted", args)
+		}
+	}
+}

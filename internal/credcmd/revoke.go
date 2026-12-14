@@ -28,7 +28,14 @@ import (
 // no browser the CLI is the one surface that can be reached, and withdrawing a
 // credential there meant deleting a file by hand — the reach-into-the-internals
 // habit this product exists to replace.
+//
+// With --principal it deletes one agent's own credential for a service and nothing else: locally
+// only, since that credential was issued at the forge for the agent and is withdrawn there.
 func Revoke(args []string) error {
+	args, principal, err := localstate.CutPrincipal(args)
+	if err != nil {
+		return err
+	}
 	local := false
 	var name string
 	for _, a := range args {
@@ -44,6 +51,9 @@ func Revoke(args []string) error {
 	}
 	if name == "" {
 		return fmt.Errorf("usage: stk revoke <service> [--local]   (known: %s)", localstate.KnownServices())
+	}
+	if principal != "" {
+		return revokePrincipal(name, principal)
 	}
 	if name == policy.AccessCredential {
 		return revokeAccess()
@@ -182,5 +192,43 @@ func revokeAccess() error {
 	fmt.Printf("\n  %s forgotten here · removed from %s\n", policy.AccessCredential, dir)
 	fmt.Printf("  not sent to accounts: stk cannot revoke it there\n")
 	fmt.Printf("  the credential may still be valid: revoke it in accounts\n\n")
+	return nil
+}
+
+// revokePrincipal deletes one agent's own credential for service, locally. It needs no `system:`
+// on the service, so a credential left behind by un-governing a service can still go; the shared
+// credential is never touched.
+func revokePrincipal(service, principal string) error {
+	if service == policy.AccessCredential {
+		return fmt.Errorf("the accounts credential belongs to this broker, not to one agent: leave out %s", localstate.PrincipalFlag)
+	}
+	slot, err := credential.PrincipalSlot(service, principal)
+	if err != nil {
+		return err
+	}
+	dir, err := localstate.Home()
+	if err != nil {
+		return err
+	}
+	pass, _, err := credential.StoreKey(dir)
+	if err != nil {
+		return err
+	}
+	store, err := credential.OpenStore(dir, pass)
+	if err != nil {
+		return err
+	}
+	if !store.Has(slot) {
+		return fmt.Errorf("%s has no credential of its own for %s here, so there is nothing to withdraw", principal, service)
+	}
+	if err := store.ForgetCachedTokens(slot); err != nil {
+		fmt.Fprintln(os.Stderr, "stk: could not drop the cached token:", err)
+	}
+	if err := store.Revoke(slot); err != nil {
+		return err
+	}
+	fmt.Printf("\n  %s for %s forgotten here · removed from %s\n", service, principal, dir)
+	fmt.Printf("  not sent to the provider: a per-agent credential is withdrawn locally only\n")
+	fmt.Printf("  the credential may still be valid: withdraw it at the forge it was issued by\n\n")
 	return nil
 }

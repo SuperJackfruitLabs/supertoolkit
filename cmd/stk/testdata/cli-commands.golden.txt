@@ -930,14 +930,14 @@ $ stk handover open
 exit 1
 --- stdout
 --- stderr
-stk: usage: stk handover open <service>   (the envelope is read from stdin)
+stk: usage: stk handover open <service> [--principal <id>]   (the envelope is read from stdin)
 
 
 $ stk handover open github extra
 exit 1
 --- stdout
 --- stderr
-stk: usage: stk handover open <service>   (the envelope is read from stdin)
+stk: usage: stk handover open <service> [--principal <id>]   (the envelope is read from stdin)
 
 
 $ stk init

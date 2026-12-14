@@ -19,6 +19,13 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
   access` delete that stored credential locally, with or without the block; revoking it at
   accounts is the operator's step there.
 
+- A service governed by grants can hold a credential per agent beside the shared one.
+  `stk connect <service> --principal prn_…` and `stk handover open <service> --principal prn_…`
+  store it, sealed under `<service>@<principal>` so neither the shared credential nor another
+  agent's can be moved into it; both refuse a service without `system:` and a principal the
+  `access:` block does not list. `stk revoke <service> --principal prn_…` (or `stk forget`) deletes
+  only that agent's credential, locally.
+
 ## v0.0.11 — 2026-12-10
 
 - A broker that is still running when its certificate authority expires now closes each

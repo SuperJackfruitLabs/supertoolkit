@@ -235,10 +235,23 @@ func Handover(args []string) error {
 		return nil
 
 	case "open":
+		args, principal, err := localstate.CutPrincipal(args)
+		if err != nil {
+			return err
+		}
 		if len(args) != 2 {
-			return fmt.Errorf("usage: stk handover open <service>   (the envelope is read from stdin)")
+			return fmt.Errorf("usage: stk handover open <service> [--principal <id>]   (the envelope is read from stdin)")
 		}
 		name := args[1]
+		key := name
+		if principal != "" {
+			if name == policy.AccessCredential {
+				return fmt.Errorf("the accounts credential belongs to this broker, not to one agent: leave out %s", localstate.PrincipalFlag)
+			}
+			if key, err = localstate.GovernedSlot(name, principal); err != nil {
+				return err
+			}
+		}
 		if name == policy.AccessCredential {
 			return handoverOpenAccess(kp, dir, asJSON)
 		}
@@ -265,13 +278,21 @@ func Handover(args []string) error {
 		if err != nil {
 			return err
 		}
-		if err := store.PutMaterial(name, m); err != nil {
+		if err := store.PutMaterial(key, m); err != nil {
 			return err
 		}
 		if asJSON {
-			return json.NewEncoder(os.Stdout).Encode(map[string]any{"service": name, "stored": true})
+			out := map[string]any{"service": name, "stored": true}
+			if principal != "" {
+				out["principal"] = principal
+			}
+			return json.NewEncoder(os.Stdout).Encode(out)
 		}
-		fmt.Printf("  %s connected from a sealed envelope · %s\n", name, entry.Auth)
+		if principal != "" {
+			fmt.Printf("  %s connected for %s from a sealed envelope · %s\n", name, principal, entry.Auth)
+		} else {
+			fmt.Printf("  %s connected from a sealed envelope · %s\n", name, entry.Auth)
+		}
 		fmt.Printf("  %d field(s) sealed in %s: %s\n", len(m), dir, strings.Join(m.Fields(), ", "))
 		fmt.Printf("  now delete it where it was sealed — it still exists there.\n")
 		return nil

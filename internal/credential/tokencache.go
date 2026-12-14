@@ -142,11 +142,12 @@ func (s *Store) LockRefresh(service string, wait time.Duration) (func(), bool) {
 
 // ForgetCachedTokens drops every cached token a service owns, preserving stable locks: the
 // bare-name token and each scoped token (`<service>.scope-<16 hex>`), including
-// scopes no longer in the config. The match is exact, so another service's
-// files never qualify; a forge name may not contain ".scope-", which keeps a
-// lookalike name from posing as a scope.
+// scopes no longer in the config, and the same for every agent's own slot
+// (`<service>@prn_<20 hex>`, see PrincipalSlot). Given a slot, it drops only that
+// slot's. The match is exact, so another service's files never qualify; a forge
+// name may not contain ".scope-", which keeps a lookalike name from posing as a scope.
 func (s *Store) ForgetCachedTokens(service string) error {
-	re := regexp.MustCompile(`^` + regexp.QuoteMeta(filepath.Base(service)) + `(\.scope-[0-9a-f]{16})?\.tok$`)
+	re := regexp.MustCompile(`^` + regexp.QuoteMeta(filepath.Base(service)) + `(@prn_[0-9a-f]{20})?(\.scope-[0-9a-f]{16})?\.tok$`)
 	ents, err := os.ReadDir(s.cacheDir())
 	if errors.Is(err, os.ErrNotExist) {
 		return nil

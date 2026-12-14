@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"golang.org/x/crypto/argon2"
 )
@@ -71,6 +73,23 @@ func OpenStore(dir, passphrase string) (*Store, error) {
 // the passphrase cannot tell the two apart.
 func deriveKey(passphrase string, salt []byte) []byte {
 	return argon2.IDKey([]byte(passphrase), salt, argonTime, argonMemory, argonThreads, keyLen)
+}
+
+// principalID is an accounts principal id: prn_ and 20 lowercase hex digits.
+var principalID = regexp.MustCompile(`^prn_[0-9a-f]{20}$`)
+
+// PrincipalSlot is the store key of one agent's own credential for service, beside the shared
+// one: `<service>@<principal>`. Its file is `<service>@<principal>.cred`, sealed with that same
+// string as additional data, so neither the shared credential nor another agent's can be moved
+// into it and opened there. principal must be a principal id.
+func PrincipalSlot(service, principal string) (string, error) {
+	if !principalID.MatchString(principal) {
+		return "", fmt.Errorf("%q is not a principal id: want prn_ followed by 20 lowercase hex digits", principal)
+	}
+	if service == "" || strings.ContainsAny(service, "@/\\") {
+		return "", fmt.Errorf("%q cannot hold a per-agent credential", service)
+	}
+	return service + "@" + principal, nil
 }
 
 func (s *Store) path(service string) string {

@@ -107,7 +107,14 @@ func Add(args []string) error {
 //
 // With --device there is nothing to read: the provider hands the token straight
 // to the broker, and no credential passes through a keyboard at all.
+//
+// With --principal the credential is one agent's own, for a service governed by grants: it is
+// stored in that agent's slot beside the shared one, which the broker prefers for that agent.
 func Connect(args []string) error {
+	args, principal, err := localstate.CutPrincipal(args)
+	if err != nil {
+		return err
+	}
 	var name string
 	device, browser := false, false
 	for _, a := range args {
@@ -128,6 +135,15 @@ func Connect(args []string) error {
 	}
 	if device && browser {
 		return fmt.Errorf("--device and --browser are two different flows; pick one")
+	}
+	key := name
+	if principal != "" {
+		if device || browser || name == policy.AccessCredential {
+			return fmt.Errorf("a per-agent credential is read from stdin, for a service governed by grants: leave out --device and --browser")
+		}
+		if key, err = localstate.GovernedSlot(name, principal); err != nil {
+			return err
+		}
 	}
 	if name == policy.AccessCredential {
 		if device || browser {
@@ -172,15 +188,19 @@ func Connect(args []string) error {
 		return fmt.Errorf("%w\n\n  this service needs %s. Either pipe one value per field as\n  `field=value` lines, or pipe a single value for a one-field service",
 			err, strings.Join(fields, ", "))
 	}
-	if err := store.PutMaterial(name, m); err != nil {
+	if err := store.PutMaterial(key, m); err != nil {
 		return err
 	}
 	// Tokens derived from the old material (another App, installation or
 	// key) must not outlive it.
-	if err := store.ForgetCachedTokens(name); err != nil {
+	if err := store.ForgetCachedTokens(key); err != nil {
 		fmt.Fprintln(os.Stderr, "stk: could not drop the cached tokens:", err)
 	}
-	fmt.Printf("  %s connected · %s\n", name, entry.Auth)
+	if principal != "" {
+		fmt.Printf("  %s connected for %s · %s\n", name, principal, entry.Auth)
+	} else {
+		fmt.Printf("  %s connected · %s\n", name, entry.Auth)
+	}
 	fmt.Printf("  %d field(s) sealed in %s: %s\n", len(m), dir, strings.Join(m.Fields(), ", "))
 	fmt.Printf("  never in %s\n", localstate.ConfigPath())
 	fmt.Printf("  %s\n", entry.Auth.Reassurance())
