@@ -1,0 +1,246 @@
+package access
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync/atomic"
+	"time"
+)
+
+const (
+	defaultRefresh = 60 * time.Second
+	defaultMaxAge  = 15 * time.Minute
+	maxBody        = 1 << 20
+)
+
+// Options configures a Cache. Zero Refresh, MaxAge, Now and HTTP take their defaults.
+type Options struct {
+	BaseURL    string                 // accounts, https only (http allowed for 127.0.0.1 in tests)
+	Credential func() (string, error) // the svc_ bearer, read from the store per refresh
+	Principals []string               // this node's agents, 1..MaxPrincipals
+	// Closed returns the repos the forge marks agents-closed, keyed by lowercased owner/repo. An
+	// error closes every repo for that snapshot; nil means nothing is closed.
+	Closed          func(ctx context.Context) (map[string]bool, error)
+	Refresh, MaxAge time.Duration
+	Now             func() time.Time
+	HTTP            *http.Client // when nil: redirects refused
+}
+
+// Decision is the cache's answer. Rule is an access:* id; PolicyVersion is the snapshot's, 0
+// before the first load.
+type Decision struct {
+	Allow         bool
+	Rule, Reason  string
+	PolicyVersion int
+}
+
+type loaded struct {
+	snap      Snapshot
+	closed    map[string]bool
+	closedAll bool
+	at        time.Time
+}
+
+// Cache holds the last good grants snapshot, the closed-repo set and the time of the last
+// successful refresh, swapped together under one atomic pointer.
+type Cache struct {
+	o      Options
+	known  map[string]bool
+	client *http.Client
+	cur    atomic.Pointer[loaded]
+}
+
+// NewCache builds a Cache. An invalid option is reported by Refresh, never by a panic.
+func NewCache(o Options) *Cache {
+	if o.Refresh <= 0 {
+		o.Refresh = defaultRefresh
+	}
+	if o.MaxAge <= 0 {
+		o.MaxAge = defaultMaxAge
+	}
+	if o.Now == nil {
+		o.Now = time.Now
+	}
+	c := &Cache{o: o, known: map[string]bool{}, client: o.HTTP}
+	for _, p := range o.Principals {
+		c.known[p] = true
+	}
+	if c.client == nil {
+		c.client = &http.Client{
+			Timeout:       30 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		}
+	}
+	return c
+}
+
+// Known reports whether principal is configured on this node.
+func (c *Cache) Known(principal string) bool { return c.known[principal] }
+
+// Run refreshes now, then every Refresh, until ctx ends. A failed refresh keeps the last snapshot.
+func (c *Cache) Run(ctx context.Context) {
+	_ = c.Refresh(ctx)
+	t := time.NewTicker(c.o.Refresh)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+			_ = c.Refresh(ctx)
+		}
+	}
+}
+
+func (c *Cache) endpoint() (string, error) {
+	u, err := url.Parse(c.o.BaseURL)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("access grants: base url is not valid")
+	}
+	if u.Scheme != "https" && !(u.Scheme == "http" && u.Hostname() == "127.0.0.1") {
+		return "", errors.New("access grants: base url must be https")
+	}
+	n := len(c.o.Principals)
+	if n < 1 || n > MaxPrincipals {
+		return "", fmt.Errorf("access grants: %d principals configured, want 1 to %d", n, MaxPrincipals)
+	}
+	q := url.Values{}
+	for _, p := range c.o.Principals {
+		q.Add("principal", p)
+	}
+	return strings.TrimRight(u.String(), "/") + "/api/access/grants?" + q.Encode(), nil
+}
+
+// Refresh loads the grants once. On any failure the last good snapshot stays in force.
+func (c *Cache) Refresh(ctx context.Context) error {
+	endpoint, err := c.endpoint()
+	if err != nil {
+		return err
+	}
+	if c.o.Credential == nil {
+		return errors.New("access grants: no credential source")
+	}
+	cred, err := c.o.Credential()
+	if err != nil || cred == "" {
+		return errors.New("access grants: the accounts credential is unavailable")
+	}
+	snap, err := c.fetch(ctx, endpoint, cred)
+	if err != nil {
+		return err
+	}
+	l := &loaded{snap: snap, closed: map[string]bool{}}
+	if c.o.Closed != nil {
+		m, cerr := c.o.Closed(ctx)
+		if cerr != nil {
+			l.closedAll = true
+		}
+		for k, v := range m {
+			l.closed[strings.ToLower(k)] = v
+		}
+	}
+	l.at = c.o.Now()
+	c.cur.Store(l)
+	return nil
+}
+
+func (c *Cache) fetch(ctx context.Context, endpoint, cred string) (Snapshot, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return Snapshot{}, errors.New("access grants: request could not be built")
+	}
+	req.Header.Set("Authorization", "Bearer "+cred)
+	req.Header.Set("Accept", "application/json")
+	resp, err := c.client.Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return Snapshot{}, fmt.Errorf("access grants: request failed: %s", scrub(err.Error(), cred))
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return Snapshot{}, fmt.Errorf("access grants: accounts answered %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil {
+		return Snapshot{}, errors.New("access grants: the body could not be read")
+	}
+	if len(body) > maxBody {
+		return Snapshot{}, errors.New("access grants: the body is over 1 MiB")
+	}
+	snap, err := ParseResponse(body)
+	if err != nil {
+		return Snapshot{}, errors.New(scrub(err.Error(), cred))
+	}
+	return snap, nil
+}
+
+func scrub(s, cred string) string {
+	if cred == "" {
+		return s
+	}
+	return strings.ReplaceAll(s, cred, "[redacted]")
+}
+
+func deny(rule, reason string, version int) Decision {
+	return Decision{Rule: rule, Reason: reason, PolicyVersion: version}
+}
+
+// check applies the checks every decision shares and returns the principal's record.
+func (c *Cache) check(principal string) (*loaded, Principal, *Decision) {
+	l := c.cur.Load()
+	if l == nil {
+		d := deny("access:not-loaded", "no grants have been loaded yet", 0)
+		return nil, Principal{}, &d
+	}
+	v := l.snap.PolicyVersion
+	if !c.known[principal] {
+		d := deny("access:unknown-principal", "the principal is not configured on this node", v)
+		return l, Principal{}, &d
+	}
+	p, ok := l.snap.Principals[principal]
+	if !ok || p.Status == "unknown" {
+		d := deny("access:unknown-principal", "accounts does not know the principal", v)
+		return l, Principal{}, &d
+	}
+	if p.Status != "active" {
+		d := deny("access:suspended", "the principal is suspended", v)
+		return l, Principal{}, &d
+	}
+	return l, p, nil
+}
+
+// Identity decides a request that names no repository: any active, configured principal passes.
+func (c *Cache) Identity(principal string) Decision {
+	l, _, d := c.check(principal)
+	if d != nil {
+		return *d
+	}
+	return Decision{Allow: true, Rule: "access:identity", Reason: "the principal is active", PolicyVersion: l.snap.PolicyVersion}
+}
+
+// Decide says whether principal holds verb on system/repo. It fails closed: grants not loaded,
+// an unknown or suspended principal, or no matching grant refuse; grants older than MaxAge
+// still allow read and nothing else.
+func (c *Cache) Decide(principal, system, repo string, verb Verb) Decision {
+	l, p, d := c.check(principal)
+	if d != nil {
+		return *d
+	}
+	now := c.o.Now()
+	v := l.snap.PolicyVersion
+	if verb != Read && now.Sub(l.at) > c.o.MaxAge {
+		return deny("access:stale", "the grants are older than the allowed age; only read is allowed", v)
+	}
+	closed := l.closedAll || l.closed[strings.ToLower(repo)]
+	if src, ok := p.Allows(system, repo, verb, closed, now); ok {
+		return Decision{Allow: true, Rule: "access:" + src, Reason: "a grant allows " + string(verb), PolicyVersion: v}
+	}
+	return deny("access:no-grant", "no grant gives "+string(verb)+" on this repository", v)
+}
