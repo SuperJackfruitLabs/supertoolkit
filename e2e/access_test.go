@@ -70,11 +70,15 @@ func newAccessE2E(t *testing.T) *accessE2E {
 	got := &forgeSeen{}
 	forge := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/api/v1/repos/search" {
-			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": []map[string]any{
-				{"full_name": "acme/vault", "topics": []string{"agents-closed"}},
-				{"full_name": "acme/locked", "topics": []string{"agents-closed"}},
-				{"full_name": "acme/later", "topics": []string{"agents-closed-later"}},
-			}})
+			data := []map[string]any{}
+			if r.URL.Query().Get("page") == "1" {
+				data = []map[string]any{
+					{"full_name": "acme/vault", "topics": []string{"agents-closed"}},
+					{"full_name": "acme/locked", "topics": []string{"agents-closed"}},
+					{"full_name": "acme/later", "topics": []string{"agents-closed-later"}},
+				}
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": data})
 			return
 		}
 		body, _ := io.ReadAll(r.Body)

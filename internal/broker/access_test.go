@@ -448,7 +448,7 @@ func TestForgeClosedReposReadsEveryPageAndExactTopics(t *testing.T) {
 	if len(closed) != 2 || !closed["acme/secret"] || !closed["other/vault"] || closed["acme/later"] {
 		t.Fatalf("closed = %v, want acme/secret and other/vault only", closed)
 	}
-	if len(pages) != 2 || !strings.HasPrefix(pages[0], "/api/v1/repos/search?") ||
+	if len(pages) != 3 || !strings.HasPrefix(pages[0], "/api/v1/repos/search?") ||
 		!strings.Contains(pages[0], "q=agents-closed") || !strings.Contains(pages[0], "topic=true") ||
 		!strings.Contains(pages[0], "limit=50") || !strings.Contains(pages[1], "page=2") {
 		t.Fatalf("pages = %v", pages)
@@ -511,4 +511,71 @@ func forgeTLS(t *testing.T, h http.Handler) *http.Client {
 			return (&net.Dialer{}).DialContext(ctx, network, srv.Listener.Addr().String())
 		},
 	}}
+}
+
+// A forge whose MAX_RESPONSE_ITEMS is below the requested limit answers 30 per page: a short page
+// is not the last one, and a closed repository on page 2 still counts.
+func TestForgeClosedReposPagesUntilAnEmptyPage(t *testing.T) {
+	cfg := loadCfg(t, governedPolicy("https://accounts.example.test", "read"))
+	svc, _ := cfg.Service("forge")
+	src := func(string, string) (string, error) { return sharedFake, nil }
+	for _, withTotal := range []bool{false, true} {
+		t.Run(fmt.Sprintf("x-total-count=%v", withTotal), func(t *testing.T) {
+			var asked []string
+			var mu sync.Mutex
+			client := forgeTLS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				page := r.URL.Query().Get("page")
+				mu.Lock()
+				asked = append(asked, page)
+				mu.Unlock()
+				data := []map[string]any{}
+				if page == "1" || page == "2" {
+					for i := 0; i < 30; i++ {
+						data = append(data, map[string]any{"full_name": fmt.Sprintf("acme/p%s-%d", page, i), "topics": []string{}})
+					}
+				}
+				if page == "2" {
+					data[17] = map[string]any{"full_name": "acme/Deep", "topics": []string{"agents-closed"}}
+				}
+				if withTotal {
+					w.Header().Set("X-Total-Count", "60")
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": data})
+			}))
+			closed, err := ForgeClosedRepos(context.Background(), svc, src, client)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(closed) != 1 || !closed["acme/deep"] {
+				t.Fatalf("closed = %v, want acme/deep from page 2", closed)
+			}
+			want := 3
+			if withTotal {
+				want = 2 // X-Total-Count says every repository has been read
+			}
+			if len(asked) != want {
+				t.Fatalf("pages asked = %v, want %d", asked, want)
+			}
+		})
+	}
+}
+
+// A forge that never runs out of pages is an error, which the cache treats as every repository
+// closed: never a partial list taken as complete.
+func TestForgeClosedReposPageCapIsAnError(t *testing.T) {
+	cfg := loadCfg(t, governedPolicy("https://accounts.example.test", "read"))
+	svc, _ := cfg.Service("forge")
+	src := func(string, string) (string, error) { return sharedFake, nil }
+	var hits atomic.Int64
+	client := forgeTLS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": []map[string]any{
+			{"full_name": "acme/r" + r.URL.Query().Get("page"), "topics": []string{}}}})
+	}))
+	if closed, err := ForgeClosedRepos(context.Background(), svc, src, client); err == nil {
+		t.Fatalf("want an error past the page cap, got %d repositories", len(closed))
+	}
+	if hits.Load() != 100 {
+		t.Fatalf("pages asked = %d, want the cap of 100", hits.Load())
+	}
 }
