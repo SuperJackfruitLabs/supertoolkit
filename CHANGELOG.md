@@ -60,6 +60,34 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
   environment: a service governed by grants gets that agent's placeholder, every other service its
   plain one. Both refuse a principal the `access:` block does not list.
 
+- `stk run` loads the grants before it starts the child (up to 15 seconds), so the child's first
+  request to a governed service is decided by them instead of refused as `access:not-loaded`. A
+  load that fails is reported on stderr and the child runs anyway.
+
+- On a governed service a request that names no repository passes on the agent's identity only
+  for `GET`/`HEAD` of `/user` or `/version`. Any other (a repository search, an organisation's
+  repositories, notifications, a repository by id) is refused as `access:no-verb`, even when a
+  local rule allows it. A request carrying a `Sudo` header is refused as `access:sudo` before
+  any credential is read. A placeholder for another service now says so in its refusal.
+
+- When the forge's `agents-closed` list cannot be read, the failure is logged like a refresh
+  failure and `stk doctor` says `wildcard grants paused: closed-repo list unavailable (<reason>)`
+  (`closed_error` in `access.status`). With no shared credential stored for the governed
+  service, doctor's advice says the list cannot be read; that credential must see every
+  repository of each governed owner.
+
+- A reload that changes `principals:` refuses a removed agent at once and an added one until the
+  new grants load, instead of deciding with the old grants for both while they load.
+
+- The audit row of an allowed governed request keeps the local rule that allowed it as `rule`
+  and records the grants' decision as `access_rule`; a request the grants refuse keeps the
+  `access:` id as `rule`.
+
+- `stk connect <service> --principal` and `stk handover open <service> --principal` accept only
+  one plain token for the agent's slot. A `servers:` entry can no longer be named `access` or
+  contain `@`. `stk doctor`'s leak check also reads the accounts credential and every per-agent
+  credential.
+
 ## v0.0.11 — 2026-12-10
 
 - A broker that is still running when its certificate authority expires now closes each

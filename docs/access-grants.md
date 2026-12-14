@@ -14,14 +14,19 @@ source that produced it (a post or an individual grant). The broker reads that l
 writes one and never invents one.
 
 **The broker decides whether a request is allowed, and keeps the credential.** On a service
-governed by grants (`system: forge`) it asks two questions, in this order, and both must say yes:
+governed by grants (`system: forge`) it first checks who is asking, then asks two questions, in
+this order, and both must say yes:
 
+0. Who: the request carries no `Sudo` header (`access:sudo`), its placeholder names an agent of
+   this service (`access:no-principal`), that agent is listed in this node's `principals:`
+   (`access:unknown-principal`), and the broker has grants to decide with
+   (`access:not-configured`). These refusals come before the local rules and carry `access:` ids.
 1. The local policy: the preset and any `rules:`, exactly as for every other forge service. A
-   local refusal carries the preset's or the rule's own id, never an `access:` id. Grants never
+   refusal here carries the preset's or the rule's own id, never an `access:` id. Grants never
    widen the preset.
 2. The agent's grants, for the verb the request needs on the repository it names.
 
-Nothing is read from the credential store until both allow. The allowed request goes out with the
+Nothing is read from the credential store until all of them allow. The allowed request goes out with the
 agent's own credential when one is stored for it, and with the shared service credential otherwise.
 The agent never sees either: it carries `stk:ref:<service>:v1:<principal>`.
 
@@ -32,13 +37,27 @@ The agent never sees either: it carries `stk:ref:<service>:v1:<principal>`.
 to no verb (a `DELETE`, a path the broker does not recognise) is refused: it is never decided by
 "the agent holds something on that repository".
 
+A request that names no repository is decided by the agent's identity alone only when it is on an
+explicit list: `GET` or `HEAD` of exactly `/user` or `/version` inside the API prefix. Everything
+else without a repository is refused as `access:no-verb`, even when an operator rule allows it
+locally, because it can read across repositories no grant names: a repository search, an
+organisation's or a user's repositories, notifications, a repository by numeric id, a code search,
+git's `info/refs` discovery.
+
 ## Resources
 
 An exact `owner/repo` grant always matches, case-insensitively. `owner/*` matches every repository
 of that owner except one the forge marks with the topic `agents-closed`; the broker reads that list
 from the forge's repository search with the service's shared credential, through the same upstream
 transport it forwards with. If the list cannot be read in full, every repository counts as closed
-for that snapshot, so only exact grants pass.
+for that snapshot, so only exact grants pass: the reason is logged like a refresh failure, and
+`stk doctor` says `wildcard grants paused: closed-repo list unavailable (<reason>)`.
+
+**The shared credential must be able to see every repository of each governed owner.** The search
+only returns what that credential can see, so a private repository marked `agents-closed` that it
+cannot see is missing from the list and is never closed: an `owner/*` grant then reaches it with an
+agent's own credential. With no shared credential stored, the list is never read and `owner/*`
+grants stay paused; `stk doctor` says so on the service's credential line.
 
 ## The cache
 
@@ -49,13 +68,18 @@ store at each refresh, so `stk connect access` takes effect without a restart.
 
 - `stk serve` and `stk run` both build the cache when the policy has an `access:` block, and it
   lives exactly as long as the process: it stops when the process does, with no goroutine left.
+- `stk run` loads the grants once (up to 15 seconds) before it starts the child, so the child's
+  first request is decided by them. If that load fails it writes the reason to stderr and runs the
+  child anyway; governed requests are refused as `access:not-loaded` until a refresh works.
+  `stk serve` loads in the background.
 - A refresh that fails keeps the last good snapshot. The failure is logged to the daemon's stderr
   (the first one, a different one, then at most once per ten refresh intervals), and a line says
   when refreshing works again. The credential is never in a log line.
 - Grants older than `max_age` (default 15m) are stale: they still allow `read` and nothing else.
 - `stk doctor` prints `access: policy version <N>, refreshed <age> ago`, or
   `access: not loaded (<reason>)`, asking the running daemon over its control socket
-  (`access.status`, which returns the version, the time and the last error text, nothing else).
+  (`access.status`, which returns the version, the time, the last error text and the closed-list
+  error text, nothing else).
 
 ### What `stk reload` does
 
@@ -65,9 +89,13 @@ was built for.
 - Unchanged: the cache is kept as it is, with its grants and its refresh timer. No request is made.
 - Changed (the accounts address, the principals, `refresh` or `max_age`): the old refresher is
   stopped, a new cache is built, loaded once (up to 15 seconds) and then swapped into the broker
-  atomically, so there is no moment with no grants. If that first load fails the new cache is
-  swapped in anyway, with nothing loaded, and every request is refused as `access:not-loaded`
-  until a refresh succeeds: a changed block never keeps deciding with the old principals' grants. The reload still succeeds, and its result (`stk reload`, `access_error` in `--json`) says `access grants did not load: <reason>`; the reason is logged to stderr once.
+  atomically. While it loads the old cache keeps deciding, but only for the principals both lists
+  name: a principal removed from `principals:` is refused as `access:unknown-principal` from the
+  moment the reload applies, and a newly added one is refused the same way until the new cache is
+  in. If that first load fails the new cache is swapped in anyway, with nothing loaded, and every
+  request is refused as `access:not-loaded` until a refresh succeeds. The reload still succeeds,
+  and its result (`stk reload`, `access_error` in `--json`) says
+  `access grants did not load: <reason>`; the reason is logged to stderr once.
 - Removed: the cache is dropped. A policy with a governed service and no `access:` block does not
   load in the first place.
 - A change to the governed service itself (its host or credential) needs no replacement: the
@@ -78,17 +106,20 @@ was built for.
 | Rule id | Fires when |
 |---|---|
 | `access:not-configured` | the service is governed and the broker was built with no grants source. A node's own policy cannot reach it, because a governed service requires the `access:` block; it is the backstop for a broker embedded without one |
-| `access:no-principal` | the placeholder names no agent (the plain `stk:ref:<service>:v1`), or another service's |
+| `access:sudo` | the request carries a `Sudo` header (any case), which asks Forgejo or Gitea to act as another user; refused before the placeholder is read |
+| `access:no-principal` | the placeholder names no agent (the plain `stk:ref:<service>:v1`), or is another service's (the reason says which) |
 | `access:unknown-principal` | the agent is not listed in this node's `principals:`, or accounts does not know it |
 | `access:not-loaded` | no grants have been loaded yet (starting up, accounts unreachable since the start, or a replaced cache whose first load failed) |
 | `access:suspended` | accounts says the principal is suspended |
 | `access:stale` | the grants are older than `max_age` and the request needs more than `read` |
-| `access:no-verb` | the request names no repository verb and is not a plain identity read |
+| `access:no-verb` | the request names no repository verb and is not one of the identity reads (`GET`/`HEAD` of `/user` or `/version`) |
 | `access:no-grant` | no unexpired grant gives the needed verb on the repository (an `owner/*` grant never gives a closed one) |
 
-An allowed request records the rule `access:identity` (an identity read such as `GET /user`, which
-needs only an active agent) or `access:<source>`, the source of the grant that allowed it (for
-example `access:post:engineering`). Every refusal is a `403`, `text/plain`:
+An allowed request records, as `access_rule`, `access:identity` (`GET /user` or `GET /version`,
+which need only an active agent) or `access:<source>`, the source of the grant that allowed it (for
+example `access:post:engineering`); its `rule` stays the local rule that allowed it. A request the
+grants refuse records the `access:` id as `rule` (and as `access_rule`). Every refusal is a `403`,
+`text/plain`:
 
 ```
 supertoolkit denied this request: rule access:no-grant (no grant gives propose on this repository). Nothing was sent.
@@ -96,6 +127,15 @@ supertoolkit denied this request: rule access:no-grant (no grant gives propose o
 
 The audit row for such a request carries the agent (`principal`) and the grants' version
 (`policy_version`). It never carries a credential.
+
+## Per-agent credentials
+
+`stk connect <service> --principal <id>` and `stk handover open <service> --principal <id>` store
+one agent's own credential in the slot `<service>@<principal>`. The broker reads that slot as it
+is and never refreshes or exchanges it, so both commands accept only one plain token there and
+refuse anything else (a refresh token beside it, OAuth or App fields, a value with whitespace).
+`stk doctor`'s leak check reads every such slot and the accounts credential, beside each service's
+own.
 
 ## The node fence
 

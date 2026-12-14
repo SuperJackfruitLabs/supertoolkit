@@ -27,8 +27,10 @@ response that followed, while the credential remains a fingerprint.
 
 A row for a service governed by grants also names the agent the request was
 for (`principal`) and the version of the grants that decided it
-(`policy_version`); for a refusal its rule is the `access:` rule that refused
-it. Rows for any other service carry neither key.
+(`policy_version`), and the grants' decision (`access_rule`, `access:` in the
+text view). For an allowed request its rule stays the local rule that allowed
+it; for a refusal by the grants its rule is the `access:` rule that refused it.
+Rows for any other service carry none of these keys.
 
 ## No credential is ever recorded
 

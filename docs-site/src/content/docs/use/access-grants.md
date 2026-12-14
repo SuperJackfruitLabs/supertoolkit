@@ -46,13 +46,26 @@ read from stdin like any other credential:
 stk connect access
 ```
 
-It is sealed in the store, read again at each refresh, and never printed. To
-give one agent its own credential on the governed service, instead of the
+It is sealed in the store, read again at each refresh, and never printed.
+
+Store the governed service's shared credential too (`stk connect forge`). It
+reads the forge's list of repositories marked `agents-closed`, so **it must be
+able to see every repository of each governed owner**: a private closed
+repository it cannot see is missing from the list and is never closed. Without
+it the list is never read and every `owner/*` grant stays paused; `stk doctor`
+says so.
+
+To give one agent its own credential on the governed service, instead of the
 shared one:
 
 ```sh
 stk connect forge --principal prn_0123456789abcdef0123
 ```
+
+That slot holds one plain token (the agent's own access token), read as it is:
+`stk connect` and `stk handover open` refuse anything else there, such as a
+refresh token or App fields, because the broker never refreshes or exchanges
+it.
 
 ## Run an agent as one principal
 
@@ -68,9 +81,17 @@ stk env --principal prn_0123456789abcdef0123     # for a fixed proxy (stk serve)
 The placeholder is `stk:ref:<service>:v1:<principal>`. It is not a credential;
 the broker swaps it for the real one only after the request is allowed.
 
+`stk run` loads the grants before it starts the agent (up to 15 seconds), so
+the agent's first request is decided by them. If they do not load, it says why
+on stderr and starts the agent anyway; requests to the governed service are
+then refused as `access:not-loaded` until a refresh works.
+
 ## How a request is decided
 
-1. The placeholder must name an agent that the `access:` block lists.
+1. The request must carry no `Sudo` header, and its placeholder must name an
+   agent of this service that the `access:` block lists. These refusals
+   (`access:sudo`, `access:no-principal`, `access:unknown-principal`,
+   `access:not-configured`) come before the local rules.
 2. The preset and `rules:` decide, as for every forge service. A refusal here
    carries the preset's or the rule's own id.
 3. The agent's grants decide: the verb the request needs, on the repository it
@@ -79,6 +100,10 @@ the broker swaps it for the real one only after the request is allowed.
    matches; `owner/*` matches every repository of the owner except those the
    forge marks with the topic `agents-closed`, and if that list cannot be read
    every repository counts as closed, so only exact grants pass.
+   A request that names no repository passes on the agent's identity only when
+   it is `GET` or `HEAD` of `/user` or `/version`; any other (a repository
+   search, an organisation's repositories, notifications) is refused as
+   `access:no-verb`, even when a local rule allows it.
 
 Both the local policy and the grants must allow the request. Grants never
 widen the preset.
@@ -103,22 +128,26 @@ supertoolkit denied this request: rule access:no-grant (no grant gives propose o
 | Rule | When |
 |---|---|
 | `access:not-configured` | the broker has no grants to decide a governed service with |
-| `access:no-principal` | the placeholder names no agent |
+| `access:sudo` | the request carries a `Sudo` header, asking the forge to act as another user |
+| `access:no-principal` | the placeholder names no agent, or is another service's |
 | `access:unknown-principal` | the agent is not in this node's `principals`, or accounts does not know it |
 | `access:not-loaded` | no grants have loaded yet |
 | `access:suspended` | accounts says the agent is suspended |
 | `access:stale` | the grants are older than `max_age` and the request needs more than `read` |
-| `access:no-verb` | the request names no repository verb, such as a `DELETE` |
+| `access:no-verb` | the request names no repository verb, such as a `DELETE` or a repository search |
 | `access:no-grant` | no unexpired grant gives the verb on that repository |
 
-An allowed request records `access:identity` (an identity read such as
-`GET /user`) or `access:` followed by the source of the grant that allowed it.
+An allowed request records, as its access rule, `access:identity` (`GET /user`
+or `GET /version`) or `access:` followed by the source of the grant that allowed
+it; its rule stays the local rule that allowed it.
 
 ## What the audit row carries
 
 `stk audit` and `stk audit --json` show, for a governed service, the agent
-(`principal`) and the version of the grants that decided the request
-(`policy_version`), beside the usual rule. They never show a credential, the
+(`principal`), the version of the grants that decided the request
+(`policy_version`) and the grants' decision (`access_rule`, shown as `access:`
+in the text view), beside the usual rule: for an allowed request that is the
+local rule that allowed it, for a refused one the rule that refused it. They never show a credential, the
 accounts credential included.
 
 ## Change it while it runs
@@ -126,8 +155,10 @@ accounts credential included.
 `stk reload` (or `SIGHUP`) re-reads the policy file. If the `access:` block is
 the same, the running grants are kept untouched. If it changed (the address,
 the principals, `refresh` or `max_age`), the refresher is replaced: the new one
-loads the grants once and is swapped in, so there is no gap, and if that load
-fails every request is refused as `access:not-loaded` until a refresh works.
+loads the grants once and is swapped in. While it loads, the old grants decide
+only for agents both lists name: an agent removed from `principals` is refused
+at once, and a newly added one until the new grants are in. If that load fails
+every request is refused as `access:not-loaded` until a refresh works.
 `stk reload` reports `access block changed`. When that load fails the reload still succeeds and also reports
 `access grants did not load: <reason>` (`access_error` in `--json`).
 
@@ -139,7 +170,8 @@ stk doctor
 
 prints `access: policy version 7, refreshed 12s ago`, or `access: not loaded
 (<reason>)` when the running `stk serve` has none, and nothing else about the
-credential.
+credential. When the grants loaded but the `agents-closed` list did not, the
+line ends `wildcard grants paused: closed-repo list unavailable (<reason>)`.
 
 ## The node fence
 
