@@ -44,6 +44,7 @@ runs.
 |---|---|
 | `approvals.decide` | operator uids only |
 | `approvals.list`, `status`, and the four MCP tools | agent and operator uids |
+| `access.status` | agent and operator uids: returns the grants' policy version, when they last loaded and the last refresh error text, never a credential or a grant (`stk doctor` reads it) |
 | `reload` | agent and operator uids: it applies the policy file the operator wrote and cannot change it |
 | `mcp.spec`, `mcp.decide`, `mcp.visible`, `mcp.done`, `mcp.violation` | agent and operator uids: the [`stk mcp serve`](/use/mcp-serve/) gate, which evaluates policy and records the outcome but never changes policy |
 

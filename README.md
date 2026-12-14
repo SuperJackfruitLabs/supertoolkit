@@ -216,6 +216,34 @@ inspected, so no rule can restrict which queries or mutations run; a body
 condition on a `/graphql` pattern is rejected when the config loads.
 `stk audit` shows the rule that denied a request. Design:
 [docs/forge-broker-design.md](docs/forge-broker-design.md).
+### Access grants from accounts
+
+A forge service with `system: forge` takes its per-repository decisions from grants the accounts
+service holds for each agent, read with the credential `stk connect access` stores. The broker
+still holds every credential and the local preset still decides first; the agent's grants must
+also allow the verb on the repository, and never widen the preset. Each agent runs with
+`stk run --principal prn_…` (or `stk env --principal prn_…`) and carries its own placeholder.
+
+```yaml
+access:
+  accounts: https://accounts.example.test
+  principals: [prn_0123456789abcdef0123]
+services:
+  forge:
+    kind: forge
+    provider: forgejo
+    host: forge.example.test
+    system: forge
+    preset: read
+```
+
+`stk serve` and `stk run` refresh the grants for the life of the process. It fails closed: no
+grants loaded, an unknown or suspended agent, an expired grant or a request with no verb is
+refused (rule ids `access:*`), and grants older than `max_age` still allow `read` only. `stk reload`
+keeps the cache when the block is unchanged and replaces it when it changed; `stk doctor` prints
+the policy version and age. Until each agent has its own OS user, any agent on a node can claim any
+principal configured on it. Design: [docs/access-grants.md](docs/access-grants.md).
+
 ### A public endpoint, for policy and audit only
 
 `auth: none` declares a forge service that holds no credential. The broker never

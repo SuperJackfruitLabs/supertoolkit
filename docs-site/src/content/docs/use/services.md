@@ -233,9 +233,11 @@ the request is allowed:
 3. The agent's grants decide the request's verb on its repository: a `GET` or
    `HEAD` is `read`; opening or editing an issue or pull request is `propose`;
    a comment or review is `comment`; a merge or release is `publish`; any other
-   write is `admin`. A grant never widens the preset (`access:no-grant`). A
-   read that names no repository, such as `GET /user`, needs only an active
-   agent. A request with no verb, such as `DELETE`, is refused
+   write is `admin`. A grant never widens the preset: a request the preset or
+   a rule refuses is refused at step 2 under that preset's or rule's own id,
+   whatever the agent holds, and a request no grant covers is refused as
+   `access:no-grant`. A read that names no repository, such as `GET /user`,
+   needs only an active agent. A request with no verb, such as `DELETE`, is refused
    (`access:no-verb`).
 
 A broker with a governed service but no grants to decide with refuses its

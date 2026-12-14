@@ -56,6 +56,7 @@ export default defineConfig({
             { label: 'Approvals', slug: 'use/approvals' },
             { label: 'The audit ledger', slug: 'use/audit' },
             { label: 'Services', slug: 'use/services' },
+            { label: 'Access grants from accounts', slug: 'use/access-grants' },
             { label: 'Gated publishing', slug: 'use/publish' },
           ],
         },

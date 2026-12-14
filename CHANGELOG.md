@@ -7,6 +7,23 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
 
 ## Unreleased
 
+### Added
+
+- Access grants from accounts, end to end. `stk serve` and `stk run` read the grants for the
+  agents in the `access:` block from accounts with the stored credential, refresh them for the
+  life of the process (every `refresh`, default 60s) and stop with it. A refresh that fails keeps
+  the last grants and is logged to stderr (the first failure, then at most once per ten refresh
+  intervals, and a line on recovery); grants older than `max_age` still allow `read` only.
+  `stk reload` keeps the running cache when the `access:` block is unchanged and, when it
+  changed, replaces it with one loaded for the new block before swapping it in. `stk doctor`
+  prints `access: policy version <N>, refreshed <age> ago` (or why none has loaded), asking the
+  daemon's new `access.status` method, which returns no credential. Design and the table of
+  `access:*` refusals: `docs/access-grants.md` and the docs site page "Access grants from
+  accounts".
+
+- A service name can no longer contain `@`: `forge@prn_…` would have shared forge's per-agent
+  credential file. A policy file with one now fails to load.
+
 - The policy file can take a top-level `access:` block (`accounts`, `principals`, `refresh`,
   `max_age`) and a forge service can set `system: forge`, which leaves its repositories to grants
   read from accounts instead of a `repositories:` list. The preset and `rules:` still apply. A

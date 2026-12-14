@@ -66,6 +66,7 @@ brokered path.
 | Command | |
 |---|---|
 | `stk doctor` | check the setup, and prove no credential is reachable by a child |
+| `stk doctor` with an `access:` block | adds `access: policy version <N>, refreshed <age> ago`, or `access: not loaded (<reason>)`, from the running `stk serve` ([Access grants](/use/access-grants/)) |
 | `stk doctor --probe [--json] [--with-proxy-key]` | prove each client here actually goes through the broker; exit 1 on a bypass, or when no client was exercised. `--with-proxy-key` probes through a broker that requires a proxy key |
 | `stk doctor --json [--agent-uid <uid>]...` | the checks and the isolation verdict as JSON, for the agent uids in `agent_uids:` and any `--agent-uid` |
 
