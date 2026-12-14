@@ -239,6 +239,9 @@ func Handover(args []string) error {
 			return fmt.Errorf("usage: stk handover open <service>   (the envelope is read from stdin)")
 		}
 		name := args[1]
+		if name == policy.AccessCredential {
+			return handoverOpenAccess(kp, dir, asJSON)
+		}
 		entry, err := localstate.ResolveEntry(name)
 		if err != nil {
 			return err

@@ -17,11 +17,12 @@ into the broker without putting it in command arguments.
 | `stk init` | create the local CA, store key and state directory, and a starter `supertoolkit.yaml` ([Install](/install/#first-run)); sealed credential files appear when services are connected |
 | `stk add <service>...` | add services, with safe default policy ([Services](/use/services/)) |
 | `stk connect <service>` | store a credential, read from stdin ([Connect](/connect/)) |
+| `stk connect access` | store the credential accounts issued (`svc_…:<secret>`), read from stdin; needs an `access:` block ([Services](/use/services/#repositories-decided-by-grants)) |
 | `stk connect <service> --browser` | OAuth 2.0 authorization code with PKCE |
 | `stk connect <service> --device` | the device grant, for a machine with no browser |
 | `stk handover key [--json]` | print this broker's hand-over key, which can only seal |
 | `stk handover seal <service> --to <key> [--stdin]` | seal a credential for another broker, from this machine's store or, with `--stdin`, from a pipe, so this machine needs no store |
-| `stk handover open <service>` | open a sealed envelope into this broker's store |
+| `stk handover open <service>` | open a sealed envelope into this broker's store; `access` opens into the accounts credential |
 | `stk verify <service> [--expect-login <login>] [--json]` | make one read call as the stored credential and print the login it acts as, or why it failed; non-zero on failure, and on a login other than `--expect-login`. For a GitHub App it also checks every configured repository is in the installation |
 | `stk revoke <service> [--local]` | withdraw a credential, here and, where the provider offers it, at the provider. `--local` (or `--forget`) removes only the local copy. `stk forget` is the same command |
 

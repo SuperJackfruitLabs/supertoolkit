@@ -12,6 +12,7 @@ import (
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/catalog"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/credential"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/localstate"
+	"github.com/SuperJackfruitLabs/supertoolkit/internal/policy"
 )
 
 func Init() error {
@@ -127,6 +128,12 @@ func Connect(args []string) error {
 	}
 	if device && browser {
 		return fmt.Errorf("--device and --browser are two different flows; pick one")
+	}
+	if name == policy.AccessCredential {
+		if device || browser {
+			return fmt.Errorf("the accounts credential is issued by accounts: pipe it on stdin, without --device or --browser")
+		}
+		return connectAccess(os.Stdin, os.Stdout)
 	}
 	if device {
 		return connectDevice(name, os.Stdout)
