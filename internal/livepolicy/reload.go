@@ -128,6 +128,9 @@ type Reloader struct {
 	broker *broker.Broker
 	store  *credential.Store
 	client *http.Client
+	// OnAccessChange, when set, is told of every reloaded policy so the grants cache can follow
+	// a changed access: block. It runs after the broker has the new policy.
+	OnAccessChange func(next *policy.Config)
 }
 
 func NewReloader(path string, live *Config, b *broker.Broker, store *credential.Store) *Reloader {
@@ -165,6 +168,9 @@ func (r *Reloader) Reload() Result {
 		}
 	}
 	r.live.p.Store(state)
+	if r.OnAccessChange != nil {
+		r.OnAccessChange(next)
+	}
 
 	res := diffServices(old.Cfg, next)
 	res.AccessChanged = !reflect.DeepEqual(old.Cfg.Access(), next.Access())

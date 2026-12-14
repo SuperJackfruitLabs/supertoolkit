@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/SuperJackfruitLabs/supertoolkit/internal/access"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/audit"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/broker"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/credential"
@@ -32,6 +33,14 @@ type Session struct {
 	Addr string
 	// CAPath is the broker CA's certificate, which a child must trust.
 	CAPath string
+	// Access holds the grants the broker decides governed services with; nil when the session
+	// started with no access: block and no reload to add one (stk run).
+	Access *access.Live
+
+	accessCancel context.CancelFunc
+	accessCtx    context.Context
+	accessOpts   func(*policy.Config) access.Options
+	built        *policy.Access // the access: block the installed cache was built for
 }
 
 // Options are the choices `stk serve --proxy-listen` adds. The zero value is
@@ -43,6 +52,11 @@ type Options struct {
 	Key string
 	// Live, when set, is the shared policy holder (stk serve).
 	Live *livepolicy.Config
+	// Upstream, when set, is the broker's transport to providers (tests point it at a local server).
+	Upstream *http.Transport
+	// Logf receives one line per access-grant refresh problem or recovery; nil writes them to
+	// stderr. Lines never carry a credential.
+	Logf func(string)
 	// Principal, when set, is the one agent the child acts for: services
 	// governed by grants get that agent's placeholder (`stk run --principal`).
 	Principal string
@@ -85,8 +99,17 @@ func StartWith(cfg *policy.Config, store *credential.Store, dir string, o Option
 	if err != nil {
 		return nil, err
 	}
+	// The grants a governed service is decided by. A running serve always has the holder, so a
+	// reload that adds an access: block reaches a broker started without one; `stk run` has it
+	// only when its policy names one, and a policy with none is byte-for-byte what it was.
+	var accessLive *access.Live
+	var decider broker.AccessDecider
+	if cfg.Access() != nil || o.Live != nil {
+		accessLive = access.NewLive()
+		decider = accessLive
+	}
 	b, err := broker.New(broker.Options{
-		Config: cfg, CA: ca,
+		Config: cfg, CA: ca, Access: decider, Upstream: o.Upstream,
 		// The only inbound path for a secret, and the one place every scheme
 		// is dispatched: two of them acquire a short-lived token first. It
 		// reads the policy in force per call, so a reload reaches it.
@@ -127,7 +150,17 @@ func StartWith(cfg *policy.Config, store *credential.Store, dir string, o Option
 		}
 		return broker.ChildEnv(broker.OSEnv(), proxy, caPath, ph, srv.Env)
 	}
-	return &Session{Broker: b, Env: env, Stop: func() { ln.Close() }, ChildEnvFor: forServer, Addr: ln.Addr().String(), CAPath: caPath}, nil
+	sess := &Session{Broker: b, Env: env, ChildEnvFor: forServer, Addr: ln.Addr().String(), CAPath: caPath, Access: accessLive}
+	sess.Stop = func() {
+		ln.Close()
+		if accessLive != nil {
+			sess.stopAccess()
+		}
+	}
+	if accessLive != nil {
+		sess.startAccess(live, store, o.Logf, cfg)
+	}
+	return sess, nil
 }
 
 // ChildEnv builds the environment for a command run under `stk run`, using the

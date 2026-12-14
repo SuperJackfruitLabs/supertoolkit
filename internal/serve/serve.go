@@ -215,7 +215,7 @@ func Command(args []string, version string) error {
 	}
 	svc.ChildEnvFor = sess.ChildEnvFor
 	svc.ProxyAddr, svc.CAPath, svc.ServerProxyKey = sess.Addr, sess.CAPath, sess.Broker.ServerProxyKey
-	rl := livepolicy.NewReloader(localstate.ConfigPath(), live, sess.Broker, store)
+	rl := sess.NewReloader(localstate.ConfigPath(), live, store)
 	svc.Reload = rl.Reload
 
 	if sa.localCommandsSocket != "" {

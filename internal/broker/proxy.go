@@ -312,6 +312,12 @@ func (b *Broker) Reload(cfg *policy.Config) error {
 	return nil
 }
 
+// UpstreamClient is an HTTP client over the transport the broker talks to providers with, so a
+// caller reaching a provider outside the proxy path trusts the same roots the broker does.
+func (b *Broker) UpstreamClient() *http.Client {
+	return &http.Client{Transport: b.upstream, Timeout: 30 * time.Second}
+}
+
 // Stats snapshots the counters.
 func (b *Broker) Stats() Stats {
 	return Stats{

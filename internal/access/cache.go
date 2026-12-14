@@ -29,6 +29,12 @@ type Options struct {
 	Refresh, MaxAge time.Duration
 	Now             func() time.Time
 	HTTP            *http.Client // when nil: redirects refused
+	// OnError and OnRecover report Run's refresh outcomes, throttled (see failureGate): OnError
+	// on the first failure, when the failure changes and then at most once per ten refresh
+	// intervals; OnRecover on the first success after one. The error carries no credential.
+	// Either may be nil. Neither is called from a direct Refresh.
+	OnError   func(error)
+	OnRecover func()
 }
 
 // Decision is the cache's answer. Rule is an access:* id; PolicyVersion is the snapshot's, 0
@@ -53,6 +59,8 @@ type Cache struct {
 	known  map[string]bool
 	client *http.Client
 	cur    atomic.Pointer[loaded]
+	// lastErr is the message of the most recent failed refresh, "" after a success.
+	lastErr atomic.Pointer[string]
 }
 
 // NewCache builds a Cache. An invalid option is reported by Refresh, never by a panic.
@@ -82,9 +90,29 @@ func NewCache(o Options) *Cache {
 // Known reports whether principal is configured on this node.
 func (c *Cache) Known(principal string) bool { return c.known[principal] }
 
-// Run refreshes now, then every Refresh, until ctx ends. A failed refresh keeps the last snapshot.
-func (c *Cache) Run(ctx context.Context) {
-	_ = c.Refresh(ctx)
+// Run refreshes now, then every Refresh, until ctx ends. A failed refresh keeps the last snapshot
+// and is reported through OnError, throttled.
+func (c *Cache) Run(ctx context.Context) { c.run(ctx, true) }
+
+// run is Run, optionally skipping the first refresh when the caller has just made one.
+func (c *Cache) run(ctx context.Context, first bool) {
+	gate := newFailureGate(c.o.Refresh, c.o.Now)
+	step := func() {
+		err := c.Refresh(ctx)
+		if ctx.Err() != nil {
+			return
+		}
+		if err != nil {
+			if gate.failed(err) && c.o.OnError != nil {
+				c.o.OnError(err)
+			}
+		} else if gate.recovered() && c.o.OnRecover != nil {
+			c.o.OnRecover()
+		}
+	}
+	if first {
+		step()
+	}
 	t := time.NewTicker(c.o.Refresh)
 	defer t.Stop()
 	for {
@@ -92,9 +120,29 @@ func (c *Cache) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-t.C:
-			_ = c.Refresh(ctx)
+			step()
 		}
 	}
+}
+
+// Status is what the cache can say about itself, with no secret in it.
+type Status struct {
+	Loaded        bool      `json:"loaded"`
+	PolicyVersion int       `json:"policy_version,omitempty"`
+	RefreshedAt   time.Time `json:"refreshed_at,omitempty"`
+	LastError     string    `json:"last_error,omitempty"`
+}
+
+// Status reports the last successful refresh and, when the latest attempt failed, why.
+func (c *Cache) Status() Status {
+	var st Status
+	if l := c.cur.Load(); l != nil {
+		st.Loaded, st.PolicyVersion, st.RefreshedAt = true, l.snap.PolicyVersion, l.at
+	}
+	if e := c.lastErr.Load(); e != nil {
+		st.LastError = *e
+	}
+	return st
 }
 
 func (c *Cache) endpoint() (string, error) {
@@ -118,6 +166,17 @@ func (c *Cache) endpoint() (string, error) {
 
 // Refresh loads the grants once. On any failure the last good snapshot stays in force.
 func (c *Cache) Refresh(ctx context.Context) error {
+	err := c.refresh(ctx)
+	if err != nil {
+		msg := err.Error()
+		c.lastErr.Store(&msg)
+	} else {
+		c.lastErr.Store(nil)
+	}
+	return err
+}
+
+func (c *Cache) refresh(ctx context.Context) error {
 	endpoint, err := c.endpoint()
 	if err != nil {
 		return err
