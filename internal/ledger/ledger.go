@@ -53,6 +53,11 @@ type Entry struct {
 	Labels map[string]string `json:"labels,omitempty"`
 	// Addr is the address dialled for an egress decision.
 	Addr string `json:"addr,omitempty"`
+	// Principal is the agent a request to a service governed by grants named,
+	// and PolicyVersion the version of the grants that decided it. Both are
+	// left out of every other row, so older readers see the shape they knew.
+	Principal     string `json:"principal,omitempty"`
+	PolicyVersion int    `json:"policy_version,omitempty"`
 }
 
 // Ledger appends effects to a file and reads them back.

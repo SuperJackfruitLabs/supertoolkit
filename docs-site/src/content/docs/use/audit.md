@@ -25,6 +25,11 @@ the policy that applied, and what the provider answered.
 You can now connect an effect to the policy that allowed it and the provider
 response that followed, while the credential remains a fingerprint.
 
+A row for a service governed by grants also names the agent the request was
+for (`principal`) and the version of the grants that decided it
+(`policy_version`); for a refusal its rule is the `access:` rule that refused
+it. Rows for any other service carry neither key.
+
 ## No credential is ever recorded
 
 What is kept about the credential is a fingerprint, or the name of the operation

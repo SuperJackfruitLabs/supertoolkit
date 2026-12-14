@@ -37,7 +37,7 @@ func (o Observer) Observe(r broker.Record) {
 	e := ledger.Entry{
 		When: r.When.UTC(), Service: r.Service, Host: EscapeControl(r.Host),
 		Method: EscapeControl(r.Method), Path: EscapeControl(r.Path), Outcome: EscapeControl(r.Status), Caller: o.Caller,
-		Rule: EscapeControl(r.Rule),
+		Rule: EscapeControl(r.Rule), Principal: EscapeControl(r.Principal), PolicyVersion: r.PolicyVersion,
 	}
 	if r.Kind != "" {
 		// A host outside policy: no service, no credential, and the evidence

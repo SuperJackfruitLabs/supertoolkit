@@ -35,6 +35,10 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
   has none. A broker with no grants to decide with refuses the service (`access:not-configured`).
   Services without `system:` are unchanged, and ignore an agent suffix on their placeholder.
 
+- Every audit row for a service governed by grants carries the agent (`principal`) and the
+  version of the grants that decided it (`policy_version`) in `stk audit --json` and the ledger.
+  Other rows leave both keys out, so older rows and readers are unaffected.
+
 ## v0.0.11 — 2026-12-10
 
 - A broker that is still running when its certificate authority expires now closes each

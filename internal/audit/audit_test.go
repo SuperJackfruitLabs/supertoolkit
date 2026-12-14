@@ -229,3 +229,22 @@ func TestEscapeControlLeavesNormalPathsAlone(t *testing.T) {
 		}
 	}
 }
+
+func TestObserveCarriesThePrincipalAndPolicyVersion(t *testing.T) {
+	obs, dir := auditRig(t)
+	rec := clitest.DeniedRecord("access:no-grant")
+	rec.Principal, rec.PolicyVersion = "prn_0123456789abcdef0123", 7
+	obs.Observe(rec)
+	obs.Observe(clitest.DeniedRecord("preset:issues#2"))
+	es := clitest.ReadLedger(t, dir)
+	if len(es) != 2 {
+		t.Fatalf("entries = %d", len(es))
+	}
+	// Newest first.
+	if es[1].Principal != "prn_0123456789abcdef0123" || es[1].PolicyVersion != 7 || es[1].Rule != "access:no-grant" {
+		t.Errorf("governed entry = %+v", es[1])
+	}
+	if es[0].Principal != "" || es[0].PolicyVersion != 0 {
+		t.Errorf("ungoverned entry = %+v", es[0])
+	}
+}
