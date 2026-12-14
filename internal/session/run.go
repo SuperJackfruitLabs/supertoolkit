@@ -60,6 +60,11 @@ type Options struct {
 	// Principal, when set, is the one agent the child acts for: services
 	// governed by grants get that agent's placeholder (`stk run --principal`).
 	Principal string
+	// WarmAccess loads the grants once before StartWith returns (up to 15 seconds), so the
+	// child's first request is decided by them (`stk run`). A load that fails is reported
+	// through Logf and the session starts anyway: governed requests are then refused as
+	// access:not-loaded until a refresh works.
+	WarmAccess bool
 }
 
 // Start brings up a broker on a loopback port.
@@ -158,7 +163,7 @@ func StartWith(cfg *policy.Config, store *credential.Store, dir string, o Option
 		}
 	}
 	if accessLive != nil {
-		sess.startAccess(live, store, o.Logf, cfg)
+		sess.startAccess(live, store, o.Logf, cfg, o.WarmAccess)
 	}
 	return sess, nil
 }
@@ -225,7 +230,9 @@ func Command(args []string) error {
 			return err
 		}
 	}
-	sess, err := StartWith(cfg, store, dir, Options{Principal: principal})
+	// The grants load before the child runs, so its first request to a governed service is
+	// decided by them rather than refused as access:not-loaded.
+	sess, err := StartWith(cfg, store, dir, Options{Principal: principal, WarmAccess: true})
 	if err != nil {
 		return err
 	}

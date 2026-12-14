@@ -53,7 +53,7 @@ var Methods = []string{
 	// reload re-reads the operator's policy file; it returns only service
 	// names and an error string.
 	"reload",
-	// access.status returns the grants cache's policy version and refresh time, nothing else.
+	// access.status returns the grants cache's policy version, refresh time and error texts, nothing else.
 	"access.status",
 }
 

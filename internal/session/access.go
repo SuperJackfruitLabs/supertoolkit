@@ -16,8 +16,10 @@ import (
 )
 
 // startAccess starts the grants refresher for cfg's access: block, if it has one. It ends with
-// the session (Stop) and never earlier than that on its own.
-func (s *Session) startAccess(live *livepolicy.Config, store *credential.Store, logf func(string), cfg *policy.Config) {
+// the session (Stop) and never earlier than that on its own. With warm set the first load is made
+// before it returns (up to 15 seconds); a failure is logged and the session goes on, refusing
+// governed requests as access:not-loaded until a refresh works.
+func (s *Session) startAccess(live *livepolicy.Config, store *credential.Store, logf func(string), cfg *policy.Config, warm bool) {
 	if logf == nil {
 		logf = func(m string) { fmt.Fprintln(os.Stderr, "  "+m) }
 	}
@@ -43,14 +45,23 @@ func (s *Session) startAccess(live *livepolicy.Config, store *credential.Store, 
 				return broker.ForgeClosedRepos(ctx, svc, secrets.SecretSource(st.Cfg, store, st.Acqs), s.Broker.UpstreamClient())
 			},
 			OnError: func(err error) {
-				logf("access grants: refresh failed, the grants in force stay (reads only once they are stale): " + err.Error())
+				var closed *access.ClosedListError
+				switch {
+				case errors.As(err, &closed):
+					logf(err.Error())
+				case !s.Access.Status().Loaded:
+					logf("access grants did not load, so requests to the governed service are refused until a refresh works: " + err.Error())
+				default:
+					logf("access grants: refresh failed, the grants in force stay (reads only once they are stale): " + err.Error())
+				}
 			},
 			OnRecover: func() { logf("access grants: refreshed again") },
 		}
 	}
 	if cfg.Access() != nil {
-		// Not warm, so no error here; a failing first refresh is reported through OnError.
-		_ = s.Access.Replace(s.accessCtx, s.accessOpts(cfg), false)
+		// A failing first load is reported through OnError, warm or not, so the returned error
+		// adds nothing here.
+		_ = s.Access.Replace(s.accessCtx, s.accessOpts(cfg), warm)
 		s.built = cfg.Access()
 	}
 }

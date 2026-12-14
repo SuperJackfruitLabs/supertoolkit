@@ -39,3 +39,32 @@ func TestAccessCheckSaysWhyItIsNotLoaded(t *testing.T) {
 		}
 	}
 }
+
+// Grants that loaded while the agents-closed list did not are in force with every owner/* grant
+// paused: doctor says so, with the reason, instead of a plain tick.
+func TestAccessCheckReportsAPausedClosedList(t *testing.T) {
+	now := time.Date(2026, 12, 14, 10, 0, 12, 0, time.UTC)
+	c := accessCheck(func() (accessReply, error) {
+		return accessReply{Configured: true, Status: access.Status{Loaded: true, PolicyVersion: 7, RefreshedAt: now.Add(-12 * time.Second),
+			ClosedError: "closed repositories: page 1: the forge answered 401"}}, nil
+	}, now)
+	want := "access: policy version 7, refreshed 12s ago; wildcard grants paused: closed-repo list unavailable (closed repositories: page 1: the forge answered 401)"
+	if c.ok || !c.warn || !strings.Contains(c.String(), want) {
+		t.Fatalf("check = %q, want a warning containing %q", c.String(), want)
+	}
+}
+
+// With no shared credential for the governed service the agents-closed list cannot be read, so
+// doctor's advice says what that costs and what the credential must be able to see.
+func TestMissingCredentialAdviceOnAGovernedService(t *testing.T) {
+	plain := missingCredentialAdvice("forge", false, false)
+	if plain != "missing — run `stk connect forge`" {
+		t.Fatalf("ungoverned advice = %q", plain)
+	}
+	got := missingCredentialAdvice("forge", false, true)
+	for _, want := range []string{"stk connect forge", "agents-closed", "owner/*", "every repository"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("governed advice = %q, want it to contain %q", got, want)
+		}
+	}
+}

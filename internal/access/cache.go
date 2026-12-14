@@ -24,15 +24,17 @@ type Options struct {
 	Credential func() (string, error) // the svc_ bearer, read from the store per refresh
 	Principals []string               // this node's agents, 1..MaxPrincipals
 	// Closed returns the repos the forge marks agents-closed, keyed by lowercased owner/repo. An
-	// error closes every repo for that snapshot; nil means nothing is closed.
+	// error closes every repo for that snapshot (reported as a ClosedListError); nil means
+	// nothing is closed.
 	Closed          func(ctx context.Context) (map[string]bool, error)
 	Refresh, MaxAge time.Duration
 	Now             func() time.Time
 	HTTP            *http.Client // when nil: redirects refused
 	// OnError and OnRecover report Run's refresh outcomes, throttled (see failureGate): OnError
 	// on the first failure, when the failure changes and then at most once per ten refresh
-	// intervals; OnRecover on the first success after one. The error carries no credential.
-	// Either may be nil. Neither is called from a direct Refresh.
+	// intervals; OnRecover on the first success after one. A refresh whose grants loaded but
+	// whose closed list did not is a failure here too, as a *ClosedListError. The error carries
+	// no credential. Either may be nil. Neither is called from a direct Refresh.
 	OnError   func(error)
 	OnRecover func()
 }
@@ -55,12 +57,23 @@ type loaded struct {
 // Cache holds the last good grants snapshot, the closed-repo set and the time of the last
 // successful refresh, swapped together under one atomic pointer.
 type Cache struct {
-	o      Options
-	known  map[string]bool
+	o Options
+	// known is this node's principals; a reload may narrow it while a replacement loads.
+	known  atomic.Pointer[map[string]bool]
 	client *http.Client
 	cur    atomic.Pointer[loaded]
 	// lastErr is the message of the most recent failed refresh, "" after a success.
 	lastErr atomic.Pointer[string]
+	// closedErr is why the closed list could not be read at the last successful refresh.
+	closedErr atomic.Pointer[string]
+}
+
+// ClosedListError is a refresh whose grants loaded but whose agents-closed list could not be
+// read: every repository counts as closed, so every owner/* grant is paused until it reads.
+type ClosedListError struct{ Reason string }
+
+func (e *ClosedListError) Error() string {
+	return "access grants: the agents-closed list could not be read, so owner/* grants are paused and only exact grants pass: " + e.Reason
 }
 
 // NewCache builds a Cache. An invalid option is reported by Refresh, never by a panic.
@@ -74,10 +87,12 @@ func NewCache(o Options) *Cache {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	c := &Cache{o: o, known: map[string]bool{}, client: o.HTTP}
+	c := &Cache{o: o, client: o.HTTP}
+	known := map[string]bool{}
 	for _, p := range o.Principals {
-		c.known[p] = true
+		known[p] = true
 	}
+	c.known.Store(&known)
 	if c.client == nil {
 		c.client = &http.Client{
 			Timeout:       30 * time.Second,
@@ -88,7 +103,32 @@ func NewCache(o Options) *Cache {
 }
 
 // Known reports whether principal is configured on this node.
-func (c *Cache) Known(principal string) bool { return c.known[principal] }
+func (c *Cache) Known(principal string) bool { return (*c.known.Load())[principal] }
+
+// narrow keeps only the principals that are also in keep: a removed principal is refused from
+// now on, and one keep adds is not known here at all.
+func (c *Cache) narrow(keep []string) {
+	old := *c.known.Load()
+	next := map[string]bool{}
+	for _, p := range keep {
+		if old[p] {
+			next[p] = true
+		}
+	}
+	c.known.Store(&next)
+}
+
+// outcome is what a refresh means to the throttle: its own error, or, when the grants loaded,
+// a closed list that could not be read.
+func (c *Cache) outcome(err error) error {
+	if err != nil {
+		return err
+	}
+	if e := c.closedErr.Load(); e != nil {
+		return &ClosedListError{Reason: *e}
+	}
+	return nil
+}
 
 // Run refreshes now, then every Refresh, until ctx ends. A failed refresh keeps the last snapshot
 // and is reported through OnError, throttled.
@@ -99,7 +139,7 @@ func (c *Cache) Run(ctx context.Context) {
 // run is Run, optionally skipping the first refresh when the caller has just made one.
 func (c *Cache) run(ctx context.Context, first bool, gate *failureGate) {
 	step := func() {
-		err := c.Refresh(ctx)
+		err := c.outcome(c.Refresh(ctx))
 		if ctx.Err() != nil {
 			return
 		}
@@ -132,6 +172,9 @@ type Status struct {
 	PolicyVersion int       `json:"policy_version,omitempty"`
 	RefreshedAt   time.Time `json:"refreshed_at,omitempty"`
 	LastError     string    `json:"last_error,omitempty"`
+	// ClosedError says why the forge's agents-closed list could not be read at the last load:
+	// every owner/* grant is paused until it can. "" when it was read.
+	ClosedError string `json:"closed_error,omitempty"`
 }
 
 // Status reports the last successful refresh and, when the latest attempt failed, why.
@@ -142,6 +185,9 @@ func (c *Cache) Status() Status {
 	}
 	if e := c.lastErr.Load(); e != nil {
 		st.LastError = *e
+	}
+	if e := c.closedErr.Load(); e != nil {
+		st.ClosedError = *e
 	}
 	return st
 }
@@ -194,10 +240,13 @@ func (c *Cache) refresh(ctx context.Context) error {
 		return err
 	}
 	l := &loaded{snap: snap, closed: map[string]bool{}}
+	var closedErr *string
 	if c.o.Closed != nil {
 		m, cerr := c.o.Closed(ctx)
 		if cerr != nil {
 			l.closedAll = true
+			msg := scrub(cerr.Error(), cred)
+			closedErr = &msg
 		}
 		for k, v := range m {
 			l.closed[strings.ToLower(k)] = v
@@ -205,6 +254,7 @@ func (c *Cache) refresh(ctx context.Context) error {
 	}
 	l.at = c.o.Now()
 	c.cur.Store(l)
+	c.closedErr.Store(closedErr)
 	return nil
 }
 
@@ -260,7 +310,7 @@ func (c *Cache) check(principal string) (*loaded, Principal, *Decision) {
 		return nil, Principal{}, &d
 	}
 	v := l.snap.PolicyVersion
-	if !c.known[principal] {
+	if !c.Known(principal) {
 		d := deny("access:unknown-principal", "the principal is not configured on this node", v)
 		return l, Principal{}, &d
 	}

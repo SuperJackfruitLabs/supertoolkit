@@ -85,10 +85,7 @@ func doctorChecks() []check {
 			// token by hand — the habit this product exists to replace. Where
 			// the headless path is available, name it here, because doctor is
 			// where someone looks when a service is not working yet.
-			advice := "missing — run `stk connect " + name + "`"
-			if svc.Device().Supported() {
-				advice += " or `stk connect " + name + " --device` with no browser here"
-			}
+			advice := missingCredentialAdvice(name, svc.Device().Supported(), svc.System() != "")
 			out = append(out, check{label: "credential for " + name, note: advice})
 			continue
 		}
@@ -154,21 +151,58 @@ func doctorChecks() []check {
 	return out
 }
 
-// leakCheck confirms no real credential is reachable from the environment a
-// brokered child would run with. It is the product's promise, as a test.
-func leakCheck(cfg servicesLister, store secretGetter) check {
-	return leakCheckAgainst(cfg, store, childEnvForLeakCheck())
+// missingCredentialAdvice is doctor's note for a service with no stored credential.
+func missingCredentialAdvice(name string, device, governed bool) string {
+	advice := "missing — run `stk connect " + name + "`"
+	if device {
+		advice += " or `stk connect " + name + " --device` with no browser here"
+	}
+	if governed {
+		// The agents-closed list is read with the shared credential only, so without one every
+		// owner/* grant stays paused, and with one that cannot see a private repository that
+		// repository is never closed.
+		advice += "; the agents-closed list is read with it, so owner/* grants stay paused until it is stored," +
+			" and it must be able to see every repository of each governed owner"
+	}
+	return advice
 }
 
-type servicesLister interface{ Services() []string }
+// leakCheck confirms no real credential is reachable from the environment a
+// brokered child would run with. It is the product's promise, as a test.
+func leakCheck(cfg *policy.Config, store secretGetter) check {
+	return leakCheckAgainst(leakSlots(cfg), store, childEnvForLeakCheck())
+}
+
+// leakSlots are the store keys the leak check reads: every service's, then, with an access:
+// block, the accounts credential and each listed agent's own slot on each governed service.
+func leakSlots(cfg *policy.Config) []string {
+	slots := cfg.Services()
+	a := cfg.Access()
+	if a == nil {
+		return slots
+	}
+	slots = append(slots, policy.AccessCredential)
+	for _, name := range cfg.Services() {
+		if svc, ok := cfg.Service(name); !ok || svc.System() == "" {
+			continue
+		}
+		for _, p := range a.Principals {
+			if slot, err := credential.PrincipalSlot(name, p); err == nil {
+				slots = append(slots, slot)
+			}
+		}
+	}
+	return slots
+}
+
 type secretGetter interface{ Get(string) (string, error) }
 
 // leakCheckAgainst takes the environment explicitly so it can be tested against
 // one that really does hold a credential. A check that cannot fail is not a
 // check.
-func leakCheckAgainst(cfg servicesLister, store secretGetter, env []string) check {
+func leakCheckAgainst(slots []string, store secretGetter, env []string) check {
 	var secrets []string
-	for _, name := range cfg.Services() {
+	for _, name := range slots {
 		if s, err := store.Get(name); err == nil && s != "" {
 			secrets = append(secrets, s)
 		}

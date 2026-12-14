@@ -188,7 +188,7 @@ func (s *Service) Handle(uid int, r daemon.Request) daemon.Response {
 		})
 		return daemon.Response{Result: out}
 	case "access.status":
-		// The refresh age and policy version, never the credential or a grant.
+		// The refresh age, policy version and error texts, never the credential or a grant.
 		if s.AccessStatus == nil {
 			return daemon.Response{Error: "this process holds no access grants"}
 		}

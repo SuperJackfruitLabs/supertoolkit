@@ -168,8 +168,16 @@ func TestReloadWhoseGrantsDoNotLoadSaysSoOnceAndKeepsRefusing(t *testing.T) {
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(lines) != 1 || !strings.Contains(lines[0], "accounts answered 503") {
-		t.Fatalf("log lines = %q, want exactly one", lines)
+	// The node holds no shared forge credential, so the first load also reported the paused
+	// closed list; the failed reload's own line appears exactly once, saying nothing loaded.
+	var failed []string
+	for _, l := range lines {
+		if strings.Contains(l, "accounts answered 503") {
+			failed = append(failed, l)
+		}
+	}
+	if len(failed) != 1 || !strings.Contains(failed[0], "did not load") {
+		t.Fatalf("log lines = %q, want exactly one saying the grants did not load", lines)
 	}
 	for _, m := range append(lines, res.AccessError, res.Summary()) {
 		if strings.Contains(m, "svc_fake-credential-value") {

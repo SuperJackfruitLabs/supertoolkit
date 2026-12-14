@@ -55,14 +55,20 @@ func NewLive() *Live { return &Live{} }
 
 // Replace stops the current refresher, builds a cache from o and starts refreshing it until ctx
 // ends or Replace or Stop is called again. With warm set the first refresh is made before the
-// new cache is swapped in, so a reload never leaves a gap with no grants; otherwise the first
-// refresh happens in the background. A failed warm load is returned (it carries no credential)
-// and reported through OnError, and that failure seeds the refresher's throttle so the same
-// failure is not logged again within the window. The new cache is installed either way.
+// new cache is swapped in; otherwise the first refresh happens in the background. While a warm
+// load runs, the old cache decides only for the principals o also lists: one o removes is
+// refused at once, one o adds is refused until the new cache is in. A failed warm load is
+// returned (it carries no credential) and reported through OnError, as is a warm load whose
+// closed list could not be read (not returned: the grants loaded), and that report seeds the
+// refresher's throttle so the same failure is not logged again within the window. The new cache
+// is installed either way.
 func (l *Live) Replace(ctx context.Context, o Options, warm bool) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.stopLocked()
+	if old := l.cur.Load(); old != nil {
+		old.narrow(o.Principals)
+	}
 	c := NewCache(o)
 	gate := newFailureGate(c.o.Refresh, c.o.Now)
 	var warmErr error
@@ -70,13 +76,14 @@ func (l *Live) Replace(ctx context.Context, o Options, warm bool) error {
 		wctx, cancel := context.WithTimeout(ctx, warmTimeout)
 		warmErr = c.Refresh(wctx)
 		cancel()
-		if warmErr != nil && gate.failed(warmErr) && c.o.OnError != nil {
-			c.o.OnError(warmErr)
-		}
+	}
+	l.cur.Store(c)
+	// Reported once the new cache is in, so OnError sees its status, not the old one's.
+	if report := c.outcome(warmErr); warm && report != nil && gate.failed(report) && c.o.OnError != nil {
+		c.o.OnError(report)
 	}
 	rctx, cancel := context.WithCancel(ctx)
 	l.cancel = cancel
-	l.cur.Store(c)
 	l.wg.Add(1)
 	go func() {
 		defer l.wg.Done()

@@ -56,5 +56,11 @@ func accessCheck(fetch func() (accessReply, error), now time.Time) check {
 	if age < 0 {
 		age = 0
 	}
-	return check{ok: true, label: fmt.Sprintf("access: policy version %d, refreshed %s ago", r.PolicyVersion, age)}
+	label := fmt.Sprintf("access: policy version %d, refreshed %s ago", r.PolicyVersion, age)
+	if r.ClosedError != "" {
+		// The grants are in force, but with every repository counted as closed only exact
+		// grants pass.
+		return check{warn: true, label: label + "; wildcard grants paused: closed-repo list unavailable (" + r.ClosedError + ")"}
+	}
+	return check{ok: true, label: label}
 }
