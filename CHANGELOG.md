@@ -7,6 +7,8 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
 
 ## Unreleased
 
+## v0.0.12 — 2026-12-14
+
 ### Added
 
 - Access grants from accounts, end to end. `stk serve` and `stk run` read the grants for the
