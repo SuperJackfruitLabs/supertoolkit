@@ -16,6 +16,9 @@ type ForgeSpec struct {
 	// not secret.
 	Repositories []string
 	Preset       string
+	// Governed is set for a service whose repositories come from access grants:
+	// it names none, and cannot use auth app, which needs them to mint a token.
+	Governed bool
 }
 
 // ForgeInfo is what a forge entry knows beyond an ordinary service.
@@ -102,7 +105,10 @@ func NewForgeEntry(s ForgeSpec) (*Entry, error) {
 	default:
 		return nil, fmt.Errorf("forge %q: unknown scheme %q: want bearer or token", s.Name, s.Scheme)
 	}
-	if len(s.Repositories) == 0 {
+	if s.Governed && auth == AuthGitHubApp {
+		return nil, fmt.Errorf("forge %q: auth app needs repositories to restrict its token, so it cannot be governed by system", s.Name)
+	}
+	if len(s.Repositories) == 0 && !s.Governed {
 		return nil, fmt.Errorf("forge %q: repositories is required: a forge grant names the repositories it covers", s.Name)
 	}
 	for _, r := range s.Repositories {

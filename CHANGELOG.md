@@ -7,6 +7,16 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
 
 ## Unreleased
 
+- The policy file can take a top-level `access:` block (`accounts`, `principals`, `refresh`,
+  `max_age`) and a forge service can set `system: forge`, which leaves its repositories to grants
+  read from accounts instead of a `repositories:` list. The preset and `rules:` still apply. A
+  file without `access:` behaves exactly as before. `stk reload` reports a changed `access:`
+  block and a changed `system:`.
+
+- `stk connect access` and `stk handover open access` store the credential accounts issues
+  (`svc_…:<secret>`), sealed like any other and never printed. Both refuse a policy file that has
+  no `access:` block, and no service can be named `access`.
+
 ## v0.0.11 — 2026-12-10
 
 - A broker that is still running when its certificate authority expires now closes each

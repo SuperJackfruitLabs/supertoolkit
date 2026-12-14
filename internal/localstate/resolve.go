@@ -15,6 +15,9 @@ import (
 // policy file is not an error for a built-in name: connecting a built-in has
 // never needed one.
 func ResolveEntry(name string) (*catalog.Entry, error) {
+	if name == policy.AccessCredential {
+		return nil, fmt.Errorf("%q is the reserved name of the accounts credential, not a service: `stk connect %s` stores it", name, name)
+	}
 	var loadErr error
 	if _, err := os.Stat(ConfigPath()); err == nil {
 		cfg, err := policy.Load(ConfigPath())

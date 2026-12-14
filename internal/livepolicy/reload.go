@@ -59,6 +59,8 @@ type Result struct {
 	Removed []string `json:"removed,omitempty"`
 	Added   []string `json:"added,omitempty"`
 	Changed []string `json:"changed,omitempty"`
+	// AccessChanged is set when the `access:` block differs from the one in force.
+	AccessChanged bool `json:"access_changed,omitempty"`
 	// KeptCredentials are removed services whose credential is still stored.
 	// A reload never deletes a credential; `stk revoke` does.
 	KeptCredentials []string `json:"credentials_kept,omitempty"`
@@ -85,8 +87,9 @@ func (r Result) MarshalJSON() ([]byte, error) {
 		Removed         []string `json:"removed"`
 		Added           []string `json:"added"`
 		Changed         []string `json:"changed"`
+		AccessChanged   bool     `json:"access_changed,omitempty"`
 		KeptCredentials []string `json:"credentials_kept,omitempty"`
-	}{true, nz(r.Removed), nz(r.Added), nz(r.Changed), r.KeptCredentials})
+	}{true, nz(r.Removed), nz(r.Added), nz(r.Changed), r.AccessChanged, r.KeptCredentials})
 }
 
 // Summary is the text-mode report.
@@ -94,7 +97,7 @@ func (r Result) Summary() string {
 	if !r.OK {
 		return "reload failed, the previous policy is still in force: " + r.Error
 	}
-	if len(r.Removed)+len(r.Added)+len(r.Changed) == 0 {
+	if len(r.Removed)+len(r.Added)+len(r.Changed) == 0 && !r.AccessChanged {
 		return "policy reloaded; no service changed"
 	}
 	var b strings.Builder
@@ -106,6 +109,9 @@ func (r Result) Summary() string {
 		if len(part.names) > 0 {
 			fmt.Fprintf(&b, " · %s: %s", part.label, strings.Join(part.names, ", "))
 		}
+	}
+	if r.AccessChanged {
+		b.WriteString(" · access block changed")
 	}
 	if len(r.KeptCredentials) > 0 {
 		fmt.Fprintf(&b, "\n  still stored, a credential for removed service(s): %s (reload deletes none; `stk revoke <service>` does)",
@@ -161,6 +167,7 @@ func (r *Reloader) Reload() Result {
 	r.live.p.Store(state)
 
 	res := diffServices(old.Cfg, next)
+	res.AccessChanged = !reflect.DeepEqual(old.Cfg.Access(), next.Access())
 	for _, name := range res.Removed {
 		if r.store != nil && r.store.Has(name) {
 			res.KeptCredentials = append(res.KeptCredentials, name)
@@ -170,7 +177,7 @@ func (r *Reloader) Reload() Result {
 }
 
 // diffServices names services removed, added and changed. Changed means a
-// difference in host, repositories, preset, rules, allow_graphql or labels.
+// difference in host, repositories, preset, rules, system, allow_graphql or labels.
 func diffServices(old, next *policy.Config) Result {
 	res := Result{OK: true}
 	for _, name := range old.Services() {
@@ -201,6 +208,7 @@ func serviceChanged(o, n *policy.Service) bool {
 		oe.Auth != ne.Auth ||
 		!reflect.DeepEqual(oe.Forge, ne.Forge) ||
 		!reflect.DeepEqual(o.Rules(), n.Rules()) ||
+		o.System() != n.System() ||
 		o.AllowGraphQL() != n.AllowGraphQL() ||
 		!reflect.DeepEqual(o.Labels(), n.Labels())
 }

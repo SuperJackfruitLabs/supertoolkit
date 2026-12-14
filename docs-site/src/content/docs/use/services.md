@@ -182,6 +182,42 @@ and `grant` — onto every audit row for it, so a ledger shared by several calle
 says whose request each was. Any other key, a value over 128 bytes or a control
 character fails the load.
 
+### Repositories decided by grants
+
+A forge service can leave its repositories to the accounts service instead of a
+list in this file. Name where grants are read from in a top-level `access:`
+block, then mark the service with `system: forge`:
+
+```yaml
+access:
+  accounts: https://accounts.example.test
+  principals: [prn_0123456789abcdef0123]
+  refresh: 60s    # optional: how often grants are re-read
+  max_age: 15m    # optional: how long a grant is trusted without a refresh
+
+services:
+  forge:
+    kind: forge
+    provider: forgejo
+    host: forge.example.test
+    system: forge
+    preset: read
+```
+
+- `accounts` is an `https://` address (plain `http://127.0.0.1` is accepted for
+  a local test double).
+- `principals` lists the agents this broker serves: each is `prn_` and 20
+  lowercase hex digits, with no duplicates, at most 200.
+- `refresh` and `max_age` are durations such as `60s` and `15m`. Left out, or
+  zero, they are 60 seconds and 15 minutes. `max_age` must not be shorter than
+  `refresh`.
+- A service with `system` set leaves out `repositories`, and only a
+  `kind: forge` service can set it. The preset and any `rules:` apply exactly
+  as for other forge services; only the repository list is not consulted.
+- At most one service may be governed by each system, and no service can be
+  named `access`: that name holds the accounts credential, stored with
+  `stk connect access` (see [Connect](/connect/)).
+
 ## A public endpoint, for policy and audit only
 
 `auth: none` declares a forge service that holds no credential. The broker never

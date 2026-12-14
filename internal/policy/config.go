@@ -81,6 +81,8 @@ type Service struct {
 	allowGraphQL bool
 	// labels are operator-set audit labels, set only for a forge service.
 	labels map[string]string
+	// system names the access system whose grants govern this service, "" when none.
+	system string
 }
 
 // Labels returns a copy of the service's audit labels, nil when none are set
@@ -201,6 +203,8 @@ type Config struct {
 	// approvalsBoard is the SuperPipeline board that hosts approvals, "" for
 	// local approvals.
 	approvalsBoard string
+	// access is the `access:` block, nil when absent.
+	access *Access
 }
 
 // Egress is the workspace's egress for hosts not named in policy, nil when
@@ -281,6 +285,7 @@ type file struct {
 		Scheme       string            `yaml:"scheme"`
 		EnvVar       string            `yaml:"env_var"`
 		Repositories []string          `yaml:"repositories"`
+		System       string            `yaml:"system"`
 		Preset       string            `yaml:"preset"`
 		Scopes       []string          `yaml:"scopes"`
 		Capabilities map[string]string `yaml:"capabilities"`
@@ -297,6 +302,8 @@ type file struct {
 	Egress    *egressFile                    `yaml:"egress"`
 	// SuperPipeline connects the workspace to a SuperPipeline board.
 	SuperPipeline superPipelineFile `yaml:"superpipeline"`
+	// Access reads per-agent grants from accounts for services marked `system:`.
+	Access *accessFile `yaml:"access"`
 }
 
 // egressFile mirrors an `egress:` block.
@@ -447,7 +454,7 @@ func decodeLabels(n *yaml.Node) (map[string]string, error) {
 }
 
 // buildRules is the preset's rules followed by the operator's.
-func buildRules(name string, entry *catalog.Entry, nodes []yaml.Node) (*rules.Set, error) {
+func buildRules(name string, entry *catalog.Entry, nodes []yaml.Node, opts ...rules.Option) (*rules.Set, error) {
 	f := entry.Forge
 	all, err := rules.Preset(f.Provider, f.Preset)
 	if err != nil {
@@ -485,7 +492,7 @@ func buildRules(name string, entry *catalog.Entry, nodes []yaml.Node) (*rules.Se
 		}
 		all = append(all, r)
 	}
-	set, err := rules.NewSet(f.Repositories, all)
+	set, err := rules.NewSet(f.Repositories, all, opts...)
 	if err != nil {
 		return nil, fmt.Errorf("service %q: %w", name, err)
 	}
@@ -581,9 +588,22 @@ func Parse(path string, raw []byte) (*Config, error) {
 		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	cfg.egress = eg
+	acc, err := buildAccess(f.Access)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	cfg.access = acc
 	for name, sf := range f.Services {
+		if name == AccessCredential {
+			return nil, fmt.Errorf("%s: a service cannot be named %q: that name is where the accounts credential is stored", path, name)
+		}
 		if builtIn, ok := catalog.Lookup(name); ok && builtIn.NativeOnly && sf.Kind != "" {
 			return nil, fmt.Errorf("%s: service %q is a reserved native-only built-in and cannot set kind %q", path, name, sf.Kind)
+		}
+		if sf.System != "" {
+			if err := checkSystem(name, sf.Kind, sf.System, len(sf.Repositories), acc != nil); err != nil {
+				return nil, fmt.Errorf("%s: %w", path, err)
+			}
 		}
 		var entry *catalog.Entry
 		switch sf.Kind {
@@ -598,7 +618,7 @@ func Parse(path string, raw []byte) (*Config, error) {
 			entry, err = catalog.NewForgeEntry(catalog.ForgeSpec{
 				Name: name, Provider: sf.Provider, Host: sf.Host, APIPrefix: sf.APIPrefix,
 				Auth: sf.Auth, Scheme: sf.Scheme, EnvVar: sf.EnvVar,
-				Repositories: sf.Repositories, Preset: sf.Preset,
+				Repositories: sf.Repositories, Preset: sf.Preset, Governed: sf.System != "",
 			})
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", path, err)
@@ -620,7 +640,13 @@ func Parse(path string, raw []byte) (*Config, error) {
 			return nil, fmt.Errorf("%s: service %q: oauth2 needs both authorize_url and token_url, or neither — exchanging a code at a server that did not issue it never succeeds", path, name)
 		}
 		if entry.Forge != nil {
-			set, err := buildRules(name, entry, sf.Rules)
+			var opts []rules.Option
+			if sf.System != "" {
+				// Grants decide the repositories, so the list is not bound here.
+				opts = append(opts, rules.GrantsBindRepos())
+				svc.system = sf.System
+			}
+			set, err := buildRules(name, entry, sf.Rules, opts...)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", path, err)
 			}
@@ -656,6 +682,10 @@ func Parse(path string, raw []byte) (*Config, error) {
 			}
 			owner[h] = name
 		}
+	}
+
+	if err := checkSystems(path, cfg); err != nil {
+		return nil, err
 	}
 
 	if err := cfg.loadServers(path, f.Servers); err != nil {

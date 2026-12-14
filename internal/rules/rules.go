@@ -133,13 +133,28 @@ func validPattern(p string) error {
 // Set is a validated rule list bound to the granted repositories.
 type Set struct {
 	repos map[string]bool // lowercase "owner/name"
-	deny  []Rule
-	allow []Rule
+	// grantsBind is set when access grants decide the repositories, so the
+	// repositories list does not bind {owner}/{repo}.
+	grantsBind bool
+	deny       []Rule
+	allow      []Rule
 }
 
+// Option adjusts how NewSet builds a Set.
+type Option func(*Set)
+
+// GrantsBindRepos leaves {owner}/{repo} unbound by the repositories list: the
+// repositories a request may touch are decided by access grants, not here. It
+// is an option rather than an empty list, because an empty list binds nothing
+// allowed.
+func GrantsBindRepos() Option { return func(s *Set) { s.grantsBind = true } }
+
 // NewSet validates rs and binds {owner}/{repo} to repos ("owner/name").
-func NewSet(repos []string, rs []Rule) (*Set, error) {
+func NewSet(repos []string, rs []Rule, opts ...Option) (*Set, error) {
 	s := &Set{repos: map[string]bool{}}
+	for _, o := range opts {
+		o(s)
+	}
 	for _, r := range repos {
 		parts := strings.Split(r, "/")
 		if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
@@ -244,6 +259,9 @@ func (s *Set) Evaluate(prefix string, r Request) Decision {
 // bound reports whether {owner}/{repo} captures name a granted repository,
 // case-insensitively. Other captures are unrestricted.
 func (s *Set) bound(vars map[string]string) bool {
+	if s.grantsBind {
+		return true
+	}
 	owner, hasO := vars["owner"]
 	repo, hasR := vars["repo"]
 	switch {
