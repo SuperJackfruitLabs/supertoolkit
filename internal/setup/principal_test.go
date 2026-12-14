@@ -119,3 +119,41 @@ func TestHandoverOpenPrincipalStoresTheAgentsOwnSlot(t *testing.T) {
 		t.Fatalf("open --principal on an ungoverned service: %v", err)
 	}
 }
+
+// A per-agent slot is read as a plain token, never refreshed or exchanged: material that is
+// anything else (a refresh token beside the token, an App's fields) would expire into 502s, so
+// connect and handover open refuse it and store nothing.
+func TestPrincipalSlotsTakeOnlyAPlainToken(t *testing.T) {
+	const material = "token=" + agentValue + "\nrefresh_token=refresh_ZZ_fake\nclient_id=client_ZZ_fake\n"
+	t.Run("connect", func(t *testing.T) {
+		home := accessEnv(t, governedYAML)
+		var err error
+		clitest.WithStdin(t, material, func() { err = Connect([]string{"forge-main", "--principal", agentPrn}) })
+		if err == nil || !strings.Contains(err.Error(), "plain token") || strings.Contains(err.Error(), agentValue) {
+			t.Fatalf("err = %v, want a refusal naming the plain token", err)
+		}
+		if clitest.OpenTestStore(t, home).Has("forge-main@" + agentPrn) {
+			t.Fatal("the slot was written")
+		}
+	})
+	t.Run("handover open", func(t *testing.T) {
+		home := accessEnv(t, governedYAML)
+		key := publicKey(t)
+		var err error
+		env := strings.TrimSpace(clitest.WithStdin(t, material, func() {
+			err = Handover([]string{"seal", "forge-main", "--to", key, "--stdin"})
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		clitest.WithStdin(t, env+"\n", func() {
+			err = Handover([]string{"open", "forge-main", "--principal", agentPrn})
+		})
+		if err == nil || !strings.Contains(err.Error(), "plain token") || strings.Contains(err.Error(), agentValue) {
+			t.Fatalf("err = %v, want a refusal naming the plain token", err)
+		}
+		if clitest.OpenTestStore(t, home).Has("forge-main@" + agentPrn) {
+			t.Fatal("the slot was written")
+		}
+	})
+}

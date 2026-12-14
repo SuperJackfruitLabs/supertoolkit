@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 	"sort"
+	"strings"
 
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/egress"
 )
@@ -125,6 +126,13 @@ func (c *Config) IsServer(category string) bool {
 
 func (c *Config) loadServers(path string, decl map[string]serverFile) error {
 	for name, sf := range decl {
+		// A server's credential is stored under its name, exactly like a service's.
+		if name == AccessCredential {
+			return fmt.Errorf("%s: a server cannot be named %q: that name is where the accounts credential is stored", path, name)
+		}
+		if strings.Contains(name, "@") {
+			return fmt.Errorf("%s: server name %q contains @: that character separates a service from an agent in the credential store", path, name)
+		}
 		if _, clash := c.services[name]; clash {
 			// Both become categories, so one would shadow the other and an
 			// operator could not tell which they had configured.

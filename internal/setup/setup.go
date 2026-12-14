@@ -164,6 +164,11 @@ func Connect(args []string) error {
 	if entry.Auth == catalog.AuthNone {
 		return fmt.Errorf("%s is declared auth: none: it holds no credential, so there is nothing to connect", name)
 	}
+	if principal != "" {
+		if err := plainTokenSlot(name, entry.Auth, nil); err != nil {
+			return err
+		}
+	}
 	dir, err := localstate.Home()
 	if err != nil {
 		return err
@@ -187,6 +192,11 @@ func Connect(args []string) error {
 	if err != nil {
 		return fmt.Errorf("%w\n\n  this service needs %s. Either pipe one value per field as\n  `field=value` lines, or pipe a single value for a one-field service",
 			err, strings.Join(fields, ", "))
+	}
+	if principal != "" {
+		if err := plainTokenSlot(name, entry.Auth, m); err != nil {
+			return err
+		}
 	}
 	if err := store.PutMaterial(key, m); err != nil {
 		return err

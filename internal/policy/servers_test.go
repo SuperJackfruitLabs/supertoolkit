@@ -147,3 +147,19 @@ profiles:
 		t.Fatal("profile poster not found")
 	}
 }
+
+// A server's credential is stored under its name, like a service's: `access` is where the
+// accounts credential lives, and @ separates a service from an agent in the store.
+func TestServerNamesThatWouldShareAStoreSlotAreRefused(t *testing.T) {
+	for name, want := range map[string]string{
+		"access":                         `cannot be named "access"`,
+		"slack@prn_0123456789abcdef0123": "contains @",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(write(t, strings.Replace(withServer, "  slack:\n    command", "  "+name+":\n    command", 1)))
+			if err == nil || !strings.Contains(err.Error(), want) {
+				t.Fatalf("err = %v, want it to contain %q", err, want)
+			}
+		})
+	}
+}

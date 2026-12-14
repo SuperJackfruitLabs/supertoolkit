@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/SuperJackfruitLabs/supertoolkit/internal/catalog"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/credential"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/handover"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/localstate"
@@ -121,5 +122,25 @@ func handoverOpenAccess(kp *handover.Keypair, dir string, asJSON bool) error {
 	}
 	fmt.Printf("  %s connected from a sealed envelope: the accounts credential\n", policy.AccessCredential)
 	fmt.Printf("  now delete it where it was sealed: it still exists there.\n")
+	return nil
+}
+
+// plainTokenSlot refuses, for a per-agent slot, anything but one plain token. The broker reads
+// that slot as it is and never refreshes, exchanges or signs with it, so an OAuth grant, a
+// refresh token or an App's key stored there would expire or never work, and each request would
+// end in a 502. auth is the service's declared scheme; m may be nil when only auth is checked.
+func plainTokenSlot(name string, auth catalog.Auth, m credential.Material) error {
+	why := fmt.Errorf("a per-agent credential for %s must be one plain token (the agent's own personal access token), read as it is: it is never refreshed or exchanged", name)
+	if auth != catalog.AuthToken {
+		return why
+	}
+	if m == nil {
+		return nil
+	}
+	fields := m.Fields()
+	tok := m.Token()
+	if len(fields) != 1 || fields[0] != credential.FieldToken || tok == "" || strings.ContainsAny(tok, " \t\r\n") {
+		return why
+	}
 	return nil
 }

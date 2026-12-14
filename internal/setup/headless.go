@@ -270,6 +270,11 @@ func Handover(args []string) error {
 		if err := m.Require(entry.Auth.Fields()...); err != nil {
 			return fmt.Errorf("the envelope opened, but %w", err)
 		}
+		if principal != "" {
+			if err := plainTokenSlot(name, entry.Auth, m); err != nil {
+				return err
+			}
+		}
 		pass, _, err := credential.StoreKey(dir)
 		if err != nil {
 			return err
