@@ -261,7 +261,7 @@ func TestClosedSetAppliesToStarGrants(t *testing.T) {
 func TestRedirectAndOversizeRefused(t *testing.T) {
 	target := newFake(t, grantsBody(1, proposeWeb))
 	redir := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		http.Redirect(w, r, target.srv.URL+r.URL.Path, http.StatusFound)
+		http.Redirect(w, r, target.srv.URL+"/api/access/grants", http.StatusFound)
 	}))
 	defer redir.Close()
 	c := NewCache(Options{BaseURL: redir.URL, Credential: func() (string, error) { return fakeSv, nil }, Principals: []string{prnA}})

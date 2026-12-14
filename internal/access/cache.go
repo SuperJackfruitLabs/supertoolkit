@@ -102,7 +102,7 @@ func (c *Cache) endpoint() (string, error) {
 	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
 		return "", errors.New("access grants: base url is not valid")
 	}
-	if u.Scheme != "https" && !(u.Scheme == "http" && u.Hostname() == "127.0.0.1") {
+	if u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "127.0.0.1") {
 		return "", errors.New("access grants: base url must be https")
 	}
 	n := len(c.o.Principals)
