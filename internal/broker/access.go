@@ -30,18 +30,6 @@ const (
 	RuleAccessSudo          = "access:sudo"
 )
 
-// accessSudo refuses a request to a governed service that asks the forge to act as another user
-// (Forgejo's and Gitea's Sudo header): the grants decide for the agent in the placeholder, and a
-// credential that may act as anyone would carry the request out as someone else. Header names
-// are canonicalised, so every spelling of Sudo is caught.
-func accessSudo(r *http.Request) (access.Decision, bool) {
-	if _, ok := r.Header["Sudo"]; !ok {
-		return access.Decision{}, false
-	}
-	return access.Decision{Rule: RuleAccessSudo,
-		Reason: "a Sudo header asks the forge to act as another user, which no grant allows"}, true
-}
-
 // accessIdentify runs first for a service governed by grants, before the local rules and before
 // any credential is read: the decider must be wired, the placeholder must name an agent of this
 // service, and the agent must be configured here. It returns the agent ("" when none was named)

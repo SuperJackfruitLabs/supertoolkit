@@ -76,7 +76,7 @@ services:
 }
 
 // upstreamHit is one request the fake forge received.
-type upstreamHit struct{ Host, Method, Path, Auth string }
+type upstreamHit struct{ Host, Method, Path, Auth, Query, Body string }
 
 type accessRig struct {
 	broker *Broker
@@ -118,7 +118,8 @@ func newAccessRig(t *testing.T, preset string, withAccess bool) *accessRig {
 	prov := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			rig.mu.Lock()
-			rig.hits = append(rig.hits, upstreamHit{r.Host, r.Method, r.URL.EscapedPath(), r.Header.Get("Authorization")})
+			body, _ := io.ReadAll(r.Body)
+			rig.hits = append(rig.hits, upstreamHit{r.Host, r.Method, r.URL.EscapedPath(), r.Header.Get("Authorization"), r.URL.RawQuery, string(body)})
 			rig.mu.Unlock()
 			_ = json.NewEncoder(w).Encode(map[string]string{"ok": "yes"})
 		}),
