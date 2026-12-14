@@ -104,6 +104,7 @@ func TestAccessConfigRefusals(t *testing.T) {
 		{"system on builtin", ok + "services:\n  github:\n    system: forge\n", "only to a `kind: forge`"},
 		{"unknown system", ok + strings.Replace(governedForge, "system: forge", "system: wiki", 1), "unknown system"},
 		{"service named access", ok + "services:\n  access:\n    kind: forge\n    provider: forgejo\n    host: forge.example.test\n    repositories: [acme/web]\n", "cannot be named \"access\""},
+		{"service name with @", ok + "services:\n  forge@prn_0123456789abcdef0123:\n    kind: forge\n    provider: forgejo\n    host: forge.example.test\n    repositories: [acme/web]\n", "contains @"},
 		{"second governed", ok + governedForge + "  forge2:\n    kind: forge\n    provider: forgejo\n    host: forge2.example.test\n    system: forge\n", `"forge" and "forge2" are both governed`},
 	}
 	for _, c := range cases {

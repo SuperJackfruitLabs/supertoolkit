@@ -597,6 +597,9 @@ func Parse(path string, raw []byte) (*Config, error) {
 		if name == AccessCredential {
 			return nil, fmt.Errorf("%s: a service cannot be named %q: that name is where the accounts credential is stored", path, name)
 		}
+		if strings.Contains(name, "@") {
+			return nil, fmt.Errorf("%s: service name %q contains @: that character separates a service from an agent in the credential store, so a name with it could share another service's per-agent file", path, name)
+		}
 		if builtIn, ok := catalog.Lookup(name); ok && builtIn.NativeOnly && sf.Kind != "" {
 			return nil, fmt.Errorf("%s: service %q is a reserved native-only built-in and cannot set kind %q", path, name, sf.Kind)
 		}
