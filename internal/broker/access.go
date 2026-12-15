@@ -72,7 +72,7 @@ func (b *Broker) accessIdentify(r *http.Request, svc *policy.Service) (string, a
 // is refused.
 func (b *Broker) accessDecide(r *http.Request, svc *policy.Service, principal string) access.Decision {
 	escaped := r.URL.EscapedPath()
-	if repo, verb, ok := gitRequest(r, svc); ok {
+	if repo, verb, _, ok := gitRequest(r, svc); ok {
 		return b.access.Decide(principal, svc.System(), repo, access.Verb(verb))
 	}
 	if repo, verb, ok := rules.ForgeVerb(svc.APIPrefix(), r.Method, escaped); ok {
@@ -85,12 +85,12 @@ func (b *Broker) accessDecide(r *http.Request, svc *policy.Service, principal st
 		PolicyVersion: b.access.Identity(principal).PolicyVersion}
 }
 
-// gitRequest reports the repository and verb of a git smart-HTTP request that svc carries: svc
-// says `git: true` and the request is one of git's smart-HTTP shapes outside its API prefix.
-func gitRequest(r *http.Request, svc *policy.Service) (repo, verb string, ok bool) {
+// gitRequest reports the repository, verb and git service of a git smart-HTTP request that svc
+// carries: svc says `git: true` and the request is one of git's smart-HTTP shapes outside its API
+// prefix.
+func gitRequest(r *http.Request, svc *policy.Service) (repo, verb, service string, ok bool) {
 	if !svc.Git() {
-		return "", "", false
+		return "", "", "", false
 	}
-	repo, verb, _, ok = rules.ForgeGitRequest(svc.APIPrefix(), r.Method, r.URL.EscapedPath(), r.URL.RawQuery)
-	return repo, verb, ok
+	return rules.ForgeGitRequest(svc.APIPrefix(), r.Method, r.URL.EscapedPath(), r.URL.RawQuery)
 }

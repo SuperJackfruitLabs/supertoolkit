@@ -87,6 +87,8 @@ type accessRig struct {
 	hits   []upstreamHit
 	// srcCalls are the (service, principal) pairs the secret source was asked for.
 	srcCalls []string
+	// forge, when set, answers a request first; it returns false to leave it to the default.
+	forge func(http.ResponseWriter, *http.Request) bool
 }
 
 func (r *accessRig) upstream() []upstreamHit {
@@ -132,7 +134,11 @@ func newAccessRigGit(t *testing.T, preset string, withAccess, git bool) *accessR
 			rig.mu.Lock()
 			body, _ := io.ReadAll(r.Body)
 			rig.hits = append(rig.hits, upstreamHit{r.Host, r.Method, r.URL.EscapedPath(), r.Header.Get("Authorization"), r.URL.RawQuery, string(body)})
+			forge := rig.forge
 			rig.mu.Unlock()
+			if forge != nil && forge(w, r) {
+				return
+			}
 			_ = json.NewEncoder(w).Encode(map[string]string{"ok": "yes"})
 		}),
 		TLSConfig: &tls.Config{GetCertificate: func(h *tls.ClientHelloInfo) (*tls.Certificate, error) {
@@ -211,7 +217,7 @@ func (r *accessRig) send(t *testing.T, method, host, path, placeholder string) (
 // sendWith is send with extra request headers.
 func (r *accessRig) sendWith(t *testing.T, method, host, path, placeholder string, extra map[string]string) (int, string) {
 	t.Helper()
-	req, _ := http.NewRequestWithContext(context.Background(), method, "https://"+host+path, strings.NewReader(""))
+	req, _ := http.NewRequestWithContext(context.Background(), method, "https://"+host+path, strings.NewReader(gitBody(method, path)))
 	req.Header.Set("Authorization", "Bearer "+placeholder)
 	for k, v := range extra {
 		req.Header[k] = []string{v}
@@ -224,6 +230,33 @@ func (r *accessRig) sendWith(t *testing.T, method, host, path, placeholder strin
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	return resp.StatusCode, string(body)
+}
+
+// gitBody is the body a test request carries: git's probe for a receive-pack POST, which the
+// broker forwards with no ref to decide, and nothing otherwise.
+func gitBody(method, path string) string {
+	if method == "POST" && strings.HasSuffix(path, "/git-receive-pack") {
+		return "0000"
+	}
+	return ""
+}
+
+// gitRefused asserts a discovery refused in git's protocol: 200 with an ERR line naming rule,
+// nothing sent upstream, no credential read and the refusal recorded.
+func (r *accessRig) gitRefused(t *testing.T, status int, body, rule string) {
+	t.Helper()
+	if status != http.StatusOK || !strings.Contains(body, "ERR "+rule+": ") {
+		t.Fatalf("got %d %q, want an advertisement refusal by %s", status, body, rule)
+	}
+	if hits := r.upstream(); len(hits) != 0 {
+		t.Fatalf("the forge received %+v for a refused request", hits)
+	}
+	if calls := r.sources(); len(calls) != 0 {
+		t.Fatalf("the secret source was read (%v) for a refused request", calls)
+	}
+	if rec := r.lastRecord(t); rec.Rule != rule || !strings.HasPrefix(rec.Status, "403 denied: "+rule) {
+		t.Fatalf("record = %+v, want a refusal by %s", rec, rule)
+	}
 }
 
 func (r *accessRig) lastRecord(t *testing.T) Record {
@@ -699,7 +732,12 @@ func TestGitPathsDecidedByGrants(t *testing.T) {
 	for _, c := range pushes {
 		r := newAccessRigGit(t, "pull-requests", true, true)
 		st, body := r.send(t, c.method, "forge.example.test", c.path, PlaceholderFor("forge", prnRead))
-		r.refused(t, st, body, "access:no-grant")
+		// A refused discovery answers in git's protocol; a refused POST with 403.
+		if c.method == "GET" {
+			r.gitRefused(t, st, body, "access:no-grant")
+		} else {
+			r.refused(t, st, body, "access:no-grant")
+		}
 	}
 	for _, c := range append(fetches, pushes...) {
 		r := newAccessRigGit(t, "pull-requests", true, true)
@@ -762,7 +800,7 @@ func TestGitPathsSkipLocalRules(t *testing.T) {
 	r := newAccessRigGit(t, "pull-requests", true, true)
 	st, body := r.sendWith(t, "GET", "forge.example.test", "/acme/web.git/info/refs?service=git-upload-pack",
 		PlaceholderFor("forge", prnOwn), map[string]string{"X-HTTP-Method-Override": "DELETE"})
-	r.refused(t, st, body, rules.IDMethodOverride)
+	r.gitRefused(t, st, body, rules.IDMethodOverride)
 }
 
 // A forge service with no rule set is refused before git is considered: git: true never turns a
@@ -772,7 +810,7 @@ func TestGitOnAForgeWithoutARuleSetIsRefused(t *testing.T) {
 	svc, _ := r.broker.Config().Service("forge")
 	policy.DropRulesForTest(svc)
 	st, body := r.send(t, "GET", "forge.example.test", "/acme/web.git/info/refs?service=git-upload-pack", PlaceholderFor("forge", prnOwn))
-	r.refused(t, st, body, rules.IDNoRuleSet)
+	r.gitRefused(t, st, body, rules.IDNoRuleSet)
 }
 
 // Grants never widen the local rules: under a preset that cannot write, a git push (its discovery
@@ -786,7 +824,11 @@ func TestGitPushRefusedByReadPreset(t *testing.T) {
 		} {
 			r := newAccessRigGit(t, preset, true, true)
 			st, body := r.send(t, c.method, "forge.example.test", c.path, PlaceholderFor("forge", prnOwn))
-			r.refused(t, st, body, rules.IDGitPushPreset)
+			if c.method == "GET" {
+				r.gitRefused(t, st, body, rules.IDGitPushPreset)
+			} else {
+				r.refused(t, st, body, rules.IDGitPushPreset)
+			}
 		}
 		for _, c := range []struct{ method, path string }{
 			{"GET", "/acme/web.git/info/refs?service=git-upload-pack"},
@@ -805,7 +847,7 @@ func TestGitPushRefusedByReadPreset(t *testing.T) {
 // status, the response headers and the body.
 func (r *accessRig) do(t *testing.T, method, host, path, auth string) (int, http.Header, string) {
 	t.Helper()
-	req, _ := http.NewRequestWithContext(context.Background(), method, "https://"+host+path, strings.NewReader(""))
+	req, _ := http.NewRequestWithContext(context.Background(), method, "https://"+host+path, strings.NewReader(gitBody(method, path)))
 	if auth != "" {
 		req.Header.Set("Authorization", auth)
 	}

@@ -64,6 +64,8 @@ type Record struct {
 	// Rule names the rule that decided the request: the local rule that denied or allowed it, or,
 	// on a service governed by grants, the access rule that refused it.
 	Rule string
+	// Refs are a push's refs as each was decided, "<ref> allow" or "<ref> <rule id>".
+	Refs []string
 	// Labels are the service's operator-set audit labels, from the same
 	// policy snapshot that decided the request.
 	Labels map[string]string
@@ -703,10 +705,19 @@ See docs/limitations.md.
 	// git sends no credential until it is challenged, so a git request with none is answered with
 	// a Basic challenge rather than refused: the credential helper then supplies the placeholder.
 	principal, governed := "", svc.System() != ""
-	_, _, isGit := gitRequest(r, svc)
+	gitRepo, _, gitService, isGit := gitRequest(r, svc)
+	// A refused git discovery is answered in git's protocol, so git shows the agent the rule;
+	// every other refusal is a 403.
+	deny := func(id, reason string) {
+		if isGit && r.Method == http.MethodGet {
+			b.refuseDiscovery(w, rec, gitService, id, reason)
+			return
+		}
+		b.refuse(w, rec, id, reason)
+	}
 	if governed {
 		if d, sudo := accessSudo(r); sudo {
-			b.refuse(w, rec, d.Rule, d.Reason)
+			deny(d.Rule, d.Reason)
 			return
 		}
 		p, d, ok := b.accessIdentify(r, svc)
@@ -716,7 +727,7 @@ See docs/limitations.md.
 				b.challenge(w, rec, d.Rule)
 				return
 			}
-			b.refuse(w, rec, d.Rule, d.Reason)
+			deny(d.Rule, d.Reason)
 			return
 		}
 	}
@@ -731,7 +742,7 @@ See docs/limitations.md.
 	// it stays beside the grants' decision (AccessRule), unless the grants refuse.
 	rec.Rule = id
 	if !allowed {
-		b.refuse(w, rec, id, reason)
+		deny(id, reason)
 		return
 	}
 	// Then the agent's grants, which can only narrow what the local rules allowed.
@@ -739,7 +750,25 @@ See docs/limitations.md.
 		d := b.accessDecide(r, svc, principal)
 		rec.AccessRule, rec.PolicyVersion = d.Rule, d.PolicyVersion
 		if !d.Allow {
-			b.refuse(w, rec, d.Rule, d.Reason)
+			deny(d.Rule, d.Reason)
+			return
+		}
+	}
+
+	// The credential is read at most once: for a push's branch reads and for the request itself.
+	var secret string
+	var secretErr error
+	secretRead := false
+	readSecret := func() (string, error) {
+		if !secretRead {
+			secretRead = true
+			secret, secretErr = b.src(svc.Name, principal)
+		}
+		return secret, secretErr
+	}
+	// A push is decided ref by ref before any of it reaches the forge. A fetch body is never read.
+	if isGit && gitService == "git-receive-pack" && r.Method == http.MethodPost {
+		if !b.checkPush(w, r, &rec, svc, gitRepo, principal, readSecret) {
 			return
 		}
 	}
@@ -758,7 +787,7 @@ See docs/limitations.md.
 	// its audit record only: the secret source is never consulted and nothing
 	// is injected, so the request goes upstream exactly as the client sent it.
 	if entry.Auth != catalog.AuthNone {
-		secret, err := b.src(svc.Name, principal)
+		secret, err := readSecret()
 		if err != nil {
 			rec.Status = "no credential: " + err.Error()
 			b.record(rec)
@@ -850,28 +879,6 @@ func (b *Broker) refuse(w http.ResponseWriter, rec Record, id, reason string) {
 	fmt.Fprintf(w, "supertoolkit denied this request: rule %s (%s). Nothing was sent.\n", id, reason)
 }
 
-// challenge answers a git request that carries no credential: 401 with a Basic challenge, so git
-// asks its credential helper and retries. It is recorded as a refusal by id; nothing is sent.
-func (b *Broker) challenge(w http.ResponseWriter, rec Record, id string) {
-	b.denied.Add(1)
-	rec.Rule = id
-	rec.Status = "401 challenged: " + id
-	b.record(rec)
-	w.Header().Set("WWW-Authenticate", `Basic realm="supertoolkit"`)
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.WriteHeader(http.StatusUnauthorized)
-	fmt.Fprintf(w, "supertoolkit: rule %s (git sent no credential: give the placeholder `stk run --principal` or `stk env --principal` gives as the password). Nothing was sent.\n", id)
-}
-
-// gitUser is the Basic user for a git request: the agent's forge account, or "stk" when it has
-// none or one that cannot stand as a Basic user.
-func gitUser(account string) string {
-	if account == "" || strings.ContainsFunc(account, func(c rune) bool { return c == ':' || c <= ' ' || c == 0x7f }) {
-		return "stk"
-	}
-	return account
-}
-
 // GraphQLRuleID names the built-in deny on a forge's GraphQL endpoint.
 const GraphQLRuleID = "builtin:graphql"
 
@@ -890,7 +897,7 @@ func (b *Broker) decide(r *http.Request, set *rules.Set, svc *policy.Service) (i
 	// Git's smart HTTP on a service with `git: true` is left to the agent's grants (accessDecide),
 	// which decide it by repository and verb; the local rules cover the API, and the path lies
 	// outside it. A method override is refused here as Evaluate would. The body is not read.
-	if _, verb, git := gitRequest(r, svc); git {
+	if _, verb, _, git := gitRequest(r, svc); git {
 		if rules.HasMethodOverride(r.Header) {
 			return rules.IDMethodOverride, rules.ReasonMethodOverride, false
 		}

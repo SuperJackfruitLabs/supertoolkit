@@ -40,6 +40,9 @@ func (o Observer) Observe(r broker.Record) {
 		Rule: EscapeControl(r.Rule), Principal: EscapeControl(r.Principal), PolicyVersion: r.PolicyVersion,
 		AccessRule: EscapeControl(r.AccessRule),
 	}
+	for _, ref := range r.Refs {
+		e.Refs = append(e.Refs, EscapeControl(ref))
+	}
 	if r.Kind != "" {
 		// A host outside policy: no service, no credential, and the evidence
 		// is the rule and the address actually dialled.
@@ -167,6 +170,13 @@ func Command(args []string) error {
 		}
 		if e.AccessRule != "" && e.AccessRule != e.Rule {
 			fmt.Printf("  %18saccess: %s\n", "", EscapeControl(e.AccessRule))
+		}
+		if len(e.Refs) > 0 {
+			refs := make([]string, len(e.Refs))
+			for i, ref := range e.Refs {
+				refs[i] = EscapeControl(ref)
+			}
+			fmt.Printf("  %18srefs: %s\n", "", strings.Join(refs, ", "))
 		}
 		if e.Addr != "" {
 			fmt.Printf("  %18saddress: %s\n", "", EscapeControl(e.Addr))

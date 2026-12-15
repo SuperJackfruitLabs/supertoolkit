@@ -268,3 +268,23 @@ func TestObserveKeepsTheLocalRuleBesideTheAccessRule(t *testing.T) {
 		t.Errorf("ungoverned entry = %+v", es[0])
 	}
 }
+
+// A push decided ref by ref keeps each ref's decision on its row, escaped like every other field.
+func TestObserveCarriesTheRefsOfAPush(t *testing.T) {
+	obs, dir := auditRig(t)
+	rec := clitest.DeniedRecord("access:git-tag")
+	rec.Refs = []string{"refs/heads/coder-kai/x allow", "refs/tags/v1 access:git-tag", "refs/heads/a\x1bb access:git-ref"}
+	obs.Observe(rec)
+	es := clitest.ReadLedger(t, dir)
+	if len(es) != 1 || len(es[0].Refs) != 3 || es[0].Refs[1] != "refs/tags/v1 access:git-tag" || es[0].Refs[2] != `refs/heads/a\x1bb access:git-ref` {
+		t.Fatalf("entries = %+v", es)
+	}
+	out := clitest.CaptureStdout(t, func() {
+		if err := Command(nil); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if !strings.Contains(out, "refs: refs/heads/coder-kai/x allow, refs/tags/v1 access:git-tag") {
+		t.Fatalf("text output does not list the refs:\n%s", out)
+	}
+}

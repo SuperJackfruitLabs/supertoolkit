@@ -62,6 +62,9 @@ type Entry struct {
 	// AccessRule is the grants' decision on a governed request the local rules allowed, beside
 	// the local Rule; left out of every other row.
 	AccessRule string `json:"access_rule,omitempty"`
+	// Refs are a push's refs as each was decided, "<ref> allow" or "<ref> <rule id>"; left out of
+	// every other row.
+	Refs []string `json:"refs,omitempty"`
 }
 
 // Ledger appends effects to a file and reads them back.

@@ -1,0 +1,286 @@
+package broker
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/SuperJackfruitLabs/supertoolkit/internal/credential"
+	"github.com/SuperJackfruitLabs/supertoolkit/internal/policy"
+)
+
+// Rule ids of a push decided ref by ref.
+const (
+	RuleGitTag              = "access:git-tag"
+	RuleGitRef              = "access:git-ref"
+	RuleGitBranchName       = "access:git-branch-name"
+	RuleGitDelete           = "access:git-delete"
+	RuleGitProtected        = "access:git-protected"
+	RuleGitCommandsTooLong  = "access:git-commands-too-long"
+	RuleGitForgeUnreachable = "access:git-forge-unreachable"
+	RuleGitEncoding         = "access:git-encoding"
+)
+
+// RefDecision is the decision on one ref of a push. Rule and Reason are set when Allow is false.
+type RefDecision struct {
+	Ref, Rule, Reason string
+	Allow             bool
+}
+
+// BranchState is what the forge says of a branch: whether it exists and, if so, whether the
+// caller may push to it (branch protection).
+type BranchState struct{ Exists, CanPush bool }
+
+// DecidePush decides each ref of a push by an agent whose forge account is login:
+//
+//  1. refs/tags/** is refused (access:git-tag);
+//  2. anything else outside refs/heads/, or a name git would not accept, is refused (access:git-ref);
+//  3. refs/heads/<login>/** may be created, updated, forced and deleted;
+//  4. refs/heads/card/** may be created and updated, never deleted (access:git-delete);
+//  5. any other branch is refused (access:git-branch-name);
+//  6. a branch allowed by 3–4 that exists on the forge needs the forge to let the caller push
+//     to it (access:git-protected); a forge that cannot say is a refusal
+//     (access:git-forge-unreachable). branch is asked only when rules 1–5 refused no ref;
+//  7. one refused ref refuses the push: ok is true only when every ref is allowed.
+//
+// A login that is empty, that cannot stand as a Basic user, that names a path or that is "stk"
+// (the Basic user that stands in for none) or "card" gives no own namespace.
+func DecidePush(login string, updates []RefUpdate, branch func(name string) (BranchState, error)) (refs []RefDecision, ok bool) {
+	own := ""
+	if usableLogin(login) {
+		own = login
+	}
+	refs = make([]RefDecision, len(updates))
+	ok = true
+	for i, u := range updates {
+		refs[i] = decideRef(own, u)
+		ok = ok && refs[i].Allow
+	}
+	if !ok {
+		return refs, false
+	}
+	for i, u := range updates {
+		name := strings.TrimPrefix(u.Ref, "refs/heads/")
+		st, err := branch(name)
+		switch {
+		case err != nil:
+			refs[i] = RefDecision{Ref: u.Ref, Rule: RuleGitForgeUnreachable, Reason: "the forge could not say whether this branch is protected"}
+		case st.Exists && !st.CanPush:
+			refs[i] = RefDecision{Ref: u.Ref, Rule: RuleGitProtected, Reason: "the forge protects this branch from this account"}
+		}
+		ok = ok && refs[i].Allow
+	}
+	return refs, ok
+}
+
+// decideRef applies rules 1–5 to one ref.
+func decideRef(own string, u RefUpdate) RefDecision {
+	refuse := func(rule, reason string) RefDecision { return RefDecision{Ref: u.Ref, Rule: rule, Reason: reason} }
+	if strings.HasPrefix(u.Ref, "refs/tags/") {
+		return refuse(RuleGitTag, "a tag cannot be pushed")
+	}
+	branch, isBranch := strings.CutPrefix(u.Ref, "refs/heads/")
+	if !isBranch || branch == "" || !validRefName(u.Ref) {
+		return refuse(RuleGitRef, "only a branch under refs/heads/ can be pushed")
+	}
+	if first, rest, nested := strings.Cut(branch, "/"); own != "" && nested && rest != "" && strings.EqualFold(first, own) {
+		return RefDecision{Ref: u.Ref, Allow: true}
+	}
+	if rest, card := strings.CutPrefix(branch, "card/"); card && rest != "" {
+		if isZeroOID(u.New) {
+			return refuse(RuleGitDelete, "a card branch cannot be deleted")
+		}
+		return RefDecision{Ref: u.Ref, Allow: true}
+	}
+	where := "push to card/…"
+	if own != "" {
+		where = "push to " + own + "/… or card/…"
+	}
+	return refuse(RuleGitBranchName, where)
+}
+
+// usableLogin reports whether login can name an own namespace.
+func usableLogin(login string) bool {
+	return login != "" && gitUser(login) == login && !strings.Contains(login, "/") &&
+		!strings.EqualFold(login, "stk") && !strings.EqualFold(login, "card")
+}
+
+// validRefName is git's check_refname_format, conservatively: a name it refuses is refused here
+// before a prefix is matched against it.
+func validRefName(ref string) bool {
+	if ref == "@" || strings.HasSuffix(ref, "/") || strings.HasSuffix(ref, ".") ||
+		strings.Contains(ref, "..") || strings.Contains(ref, "@{") || strings.Contains(ref, "//") {
+		return false
+	}
+	for _, c := range ref {
+		if c < 0x20 || c == 0x7f || strings.ContainsRune(" ~^:?*[\\", c) {
+			return false
+		}
+	}
+	for _, part := range strings.Split(ref, "/") {
+		if part == "" || strings.HasPrefix(part, ".") || strings.HasSuffix(part, ".lock") {
+			return false
+		}
+	}
+	return true
+}
+
+// branchMaxBody caps the forge's answer about one branch.
+const branchMaxBody = 1 << 20
+
+// forgeBranch asks the forge about one branch of repo (owner/name) with the caller's own Basic
+// credential, through the broker's upstream client: 200 is an existing branch and whether the
+// caller may push to it, 404 no branch, anything else an error.
+func (b *Broker) forgeBranch(ctx context.Context, svc *policy.Service, repo, user, secret, name string) (BranchState, error) {
+	owner, repoName, _ := strings.Cut(repo, "/")
+	base := strings.TrimRight(svc.APIPrefix(), "/") + "/repos/"
+	u := url.URL{Scheme: "https", Host: svc.Entry().Host,
+		Path:    base + owner + "/" + repoName + "/branches/" + name,
+		RawPath: base + url.PathEscape(owner) + "/" + url.PathEscape(repoName) + "/branches/" + url.PathEscape(name)}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	if err != nil {
+		return BranchState{}, errors.New("the branch request could not be built")
+	}
+	req.Header.Set("Accept", "application/json")
+	credential.ReplaceBasic(req, user, secret)
+	client := &http.Client{Transport: b.upstream, Timeout: 30 * time.Second,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		return BranchState{}, errors.New("the forge could not be reached")
+	}
+	defer func() { _ = resp.Body.Close() }()
+	switch resp.StatusCode {
+	case http.StatusNotFound:
+		return BranchState{}, nil
+	case http.StatusOK:
+	default:
+		return BranchState{}, fmt.Errorf("the forge answered %d", resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, branchMaxBody+1))
+	if err != nil || len(body) > branchMaxBody {
+		return BranchState{}, errors.New("the branch answer was unreadable or too large")
+	}
+	var br struct {
+		UserCanPush bool `json:"user_can_push"`
+	}
+	if err := json.Unmarshal(body, &br); err != nil {
+		return BranchState{}, errors.New("the answer is not a branch")
+	}
+	return BranchState{Exists: true, CanPush: br.UserCanPush}, nil
+}
+
+// pushDrainLimit bounds how much of a refused push's pack is read and discarded before the answer,
+// so the client is not cut off mid-upload before it can read why.
+const pushDrainLimit = 64 << 20
+
+// checkPush decides a receive-pack POST ref by ref before anything is forwarded. It returns true
+// when the push may go on, with r.Body restored to the bytes the client sent; otherwise it has
+// answered and recorded the refusal. secret reads the caller's credential once, for the branch
+// reads and the push itself.
+func (b *Broker) checkPush(w http.ResponseWriter, r *http.Request, rec *Record, svc *policy.Service, repo, principal string, secret func() (string, error)) bool {
+	if len(r.Header.Values("Content-Encoding")) > 0 {
+		drainPush(r)
+		b.refuse(w, *rec, RuleGitEncoding, "push bodies must not be content-encoded")
+		return false
+	}
+	if r.Body == nil {
+		b.refuse(w, *rec, RuleGitRef, "the push carries no command list")
+		return false
+	}
+	updates, caps, read, err := ParsePushCommands(r.Body, pushCommandsLimit)
+	r.Body = readCloser{io.MultiReader(bytes.NewReader(read), r.Body), r.Body}
+	if err != nil {
+		drainPush(r)
+		if errors.Is(err, ErrCommandsTooLong) {
+			b.refuse(w, *rec, RuleGitCommandsTooLong, "the push's command list is longer than 1 MiB")
+		} else {
+			b.refuse(w, *rec, RuleGitRef, "the push's command list could not be read")
+		}
+		return false
+	}
+	account := b.access.Account(principal, svc.System())
+	refs, ok := DecidePush(account, updates, func(name string) (BranchState, error) {
+		s, err := secret()
+		if err != nil {
+			return BranchState{}, err
+		}
+		return b.forgeBranch(r.Context(), svc, repo, gitUser(account), s, name)
+	})
+	rec.Refs = make([]string, len(refs))
+	first := ""
+	for i, d := range refs {
+		rec.Refs[i] = d.Ref + " allow"
+		if !d.Allow {
+			rec.Refs[i] = d.Ref + " " + d.Rule
+			if first == "" {
+				first = d.Rule
+			}
+		}
+	}
+	if ok {
+		return true
+	}
+	drainPush(r)
+	b.denied.Add(1)
+	rec.Rule = first
+	rec.Status = "403 denied: " + first + " (answered in git's protocol)"
+	b.record(*rec)
+	w.Header().Set("Content-Type", "application/x-git-receive-pack-result")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(ReceivePackRefusal(caps, refs))
+	return false
+}
+
+// refuseDiscovery answers a refused GET info/refs?service=… in git's protocol, so git prints the
+// rule; the refusal is recorded as any other.
+func (b *Broker) refuseDiscovery(w http.ResponseWriter, rec Record, service, id, reason string) {
+	b.denied.Add(1)
+	rec.Rule = id
+	rec.Status = "403 denied: " + id + " (answered in git's protocol)"
+	b.record(rec)
+	w.Header().Set("Content-Type", "application/x-"+service+"-advertisement")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(AdvertisementRefusal(service, id, reason))
+}
+
+// drainPush reads and discards what is left of a refused push, up to pushDrainLimit.
+func drainPush(r *http.Request) {
+	if r.Body != nil {
+		_, _ = io.CopyN(io.Discard, r.Body, pushDrainLimit)
+	}
+}
+
+// challenge answers a git request that carries no credential: 401 with a Basic challenge, so git
+// asks its credential helper and retries. It is recorded as a refusal by id; nothing is sent.
+func (b *Broker) challenge(w http.ResponseWriter, rec Record, id string) {
+	b.denied.Add(1)
+	rec.Rule = id
+	rec.Status = "401 challenged: " + id
+	b.record(rec)
+	w.Header().Set("WWW-Authenticate", `Basic realm="supertoolkit"`)
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusUnauthorized)
+	fmt.Fprintf(w, "supertoolkit: rule %s (git sent no credential: give the placeholder `stk run --principal` or `stk env --principal` gives as the password). Nothing was sent.\n", id)
+}
+
+// gitUser is the Basic user for a git request: the agent's forge account, or "stk" when it has
+// none or one that cannot stand as a Basic user.
+func gitUser(account string) string {
+	if account == "" || strings.ContainsFunc(account, func(c rune) bool {
+		return c == ':' || c <= ' ' || c == 0x7f || unicode.IsControl(c) || unicode.IsSpace(c) || unicode.Is(unicode.Cf, c)
+	}) {
+		return "stk"
+	}
+	return account
+}
