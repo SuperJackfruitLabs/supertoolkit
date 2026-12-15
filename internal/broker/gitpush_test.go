@@ -332,6 +332,25 @@ func TestGitPushForgeUnreachableRefused(t *testing.T) {
 	}
 }
 
+// A credential that cannot be read for the branch reads is answered as the API answers it (502,
+// no credential), not as a forge failure, and nothing reaches the forge.
+func TestGitPushCredentialUnreadable(t *testing.T) {
+	r := newAccessRigGit(t, "pull-requests", true, true)
+	r.mu.Lock()
+	r.secretErr = errors.New("the store is locked")
+	r.mu.Unlock()
+	st, _, resp := r.push(t, prnOwn, pushBody(zeroOID+" "+oidA+" refs/heads/coder-kai/x"), nil)
+	if st != http.StatusBadGateway || !strings.Contains(resp, "no credential for forge") {
+		t.Fatalf("got %d %q, want 502 no credential", st, resp)
+	}
+	if hits := r.upstream(); len(hits) != 0 {
+		t.Fatalf("the forge saw %+v, want nothing", hits)
+	}
+	if rec := r.lastRecord(t); !strings.HasPrefix(rec.Status, "no credential: ") || strings.HasPrefix(rec.Rule, "access:git-") {
+		t.Fatalf("record %+v, want the no-credential status", rec)
+	}
+}
+
 // A branch answer that is not JSON is not a branch.
 func TestGitPushBranchAnswerUnreadableRefused(t *testing.T) {
 	r := newAccessRigGit(t, "pull-requests", true, true)

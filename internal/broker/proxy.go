@@ -789,9 +789,7 @@ See docs/limitations.md.
 	if entry.Auth != catalog.AuthNone {
 		secret, err := readSecret()
 		if err != nil {
-			rec.Status = "no credential: " + err.Error()
-			b.record(rec)
-			http.Error(w, "supertoolkit: no credential for "+svc.Name, http.StatusBadGateway)
+			b.noCredential(w, rec, svc, err)
 			return
 		}
 		if governed && isGit {
@@ -946,6 +944,14 @@ func (b *Broker) decide(r *http.Request, set *rules.Set, svc *policy.Service) (i
 		req.Body = buf
 	}
 	return evaluate(set, svc, req)
+}
+
+// noCredential answers a request whose credential could not be read: 502, recorded with the
+// reason, nothing sent.
+func (b *Broker) noCredential(w http.ResponseWriter, rec Record, svc *policy.Service, err error) {
+	rec.Status = "no credential: " + err.Error()
+	b.record(rec)
+	http.Error(w, "supertoolkit: no credential for "+svc.Name, http.StatusBadGateway)
 }
 
 // presetWrites reports whether a forge preset allows changes to a repository. Only the presets

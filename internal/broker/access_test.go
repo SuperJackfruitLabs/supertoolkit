@@ -92,6 +92,8 @@ type accessRig struct {
 	srcCalls []string
 	// forge, when set, answers a request first; it returns false to leave it to the default.
 	forge func(http.ResponseWriter, *http.Request) bool
+	// secretErr, when set, is what the secret source answers every read with.
+	secretErr error
 }
 
 func (r *accessRig) upstream() []upstreamHit {
@@ -164,7 +166,11 @@ func newAccessRigGit(t *testing.T, preset string, withAccess, git bool) *accessR
 		Secrets: func(service, principal string) (string, error) {
 			rig.mu.Lock()
 			rig.srcCalls = append(rig.srcCalls, service+"|"+principal)
+			secretErr := rig.secretErr
 			rig.mu.Unlock()
+			if secretErr != nil {
+				return "", secretErr
+			}
 			if s, ok := secrets[service+"@"+principal]; ok && principal != "" {
 				return s, nil
 			}

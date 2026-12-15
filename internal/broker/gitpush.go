@@ -246,13 +246,21 @@ func (b *Broker) checkPush(w http.ResponseWriter, r *http.Request, rec *Record, 
 		}
 	}
 	account := b.access.Account(principal, svc.System())
+	// A credential that cannot be read is answered as for any request, not as a forge failure.
+	var credErr error
 	refs, ok := DecidePush(account, updates, func(name string) (BranchState, error) {
 		s, err := secret()
 		if err != nil {
+			credErr = err
 			return BranchState{}, err
 		}
 		return b.forgeBranch(r.Context(), svc, repo, gitUser(account), s, name)
 	})
+	if credErr != nil {
+		drainPush(r)
+		b.noCredential(w, *rec, svc, credErr)
+		return false
+	}
 	rec.Refs = make([]string, len(refs))
 	first := ""
 	for i, d := range refs {
