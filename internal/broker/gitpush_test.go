@@ -316,7 +316,7 @@ func TestGitPushTagRefusedWithoutReadingTheCredential(t *testing.T) {
 	}
 }
 
-func TestGitPushProtectedRefused(t *testing.T) {
+func TestGitPushProtectedBranchRefused(t *testing.T) {
 	r := newAccessRigGit(t, "pull-requests", true, true)
 	r.branchReads(map[string]bool{"card/locked": false}, 0)
 	st, hdr, resp := r.push(t, prnOwn, pushBody(oidA+" "+oidB+" refs/heads/card/locked"), nil)

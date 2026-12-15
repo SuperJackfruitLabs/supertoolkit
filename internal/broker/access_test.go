@@ -1,6 +1,7 @@
 package broker
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/base64"
@@ -83,6 +84,8 @@ type upstreamHit struct{ Host, Method, Path, Auth, Query, Body string }
 type accessRig struct {
 	broker *Broker
 	client *http.Client
+	ca     *CA    // the broker's CA, which a client trusts
+	addr   string // the broker's listen address (host:port)
 	mu     sync.Mutex
 	hits   []upstreamHit
 	// srcCalls are the (service, principal) pairs the secret source was asked for.
@@ -136,6 +139,8 @@ func newAccessRigGit(t *testing.T, preset string, withAccess, git bool) *accessR
 			rig.hits = append(rig.hits, upstreamHit{r.Host, r.Method, r.URL.EscapedPath(), r.Header.Get("Authorization"), r.URL.RawQuery, string(body)})
 			forge := rig.forge
 			rig.mu.Unlock()
+			// The forge handler reads the body again, with its length known (CGI refuses chunked).
+			r.Body, r.ContentLength, r.TransferEncoding = io.NopCloser(bytes.NewReader(body)), int64(len(body)), nil
 			if forge != nil && forge(w, r) {
 				return
 			}
@@ -202,6 +207,8 @@ func newAccessRigGit(t *testing.T, preset string, withAccess, git bool) *accessR
 	t.Cleanup(func() { _ = ln.Close() })
 	pu, _ := url.Parse("http://" + ln.Addr().String())
 	rig.broker = b
+	rig.ca = opts.CA
+	rig.addr = ln.Addr().String()
 	rig.client = &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{
 		Proxy: http.ProxyURL(pu), TLSClientConfig: &tls.Config{RootCAs: opts.CA.Pool(), MinVersion: tls.VersionTLS12},
 	}}
