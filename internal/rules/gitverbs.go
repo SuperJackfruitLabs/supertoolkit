@@ -13,6 +13,9 @@ const IDGit = "builtin:git"
 // none): a grant never widens the local rules, and those presets allow no change to a repository.
 const IDGitPushPreset = "builtin:git-push-preset"
 
+// ReasonGitPushPreset is the reason IDGitPushPreset gives.
+const ReasonGitPushPreset = "git push needs preset pull-requests or maintain"
+
 const (
 	gitUploadPack  = "git-upload-pack"
 	gitReceivePack = "git-receive-pack"

@@ -903,7 +903,7 @@ func (b *Broker) decide(r *http.Request, set *rules.Set, svc *policy.Service) (i
 		}
 		// Grants never widen the local rules: a push needs a preset that writes.
 		if access.Verb(verb) != access.Read && !presetWrites(svc.Entry().Forge.Preset) {
-			return rules.IDGitPushPreset, "git push needs preset pull-requests or maintain", false
+			return rules.IDGitPushPreset, rules.ReasonGitPushPreset, false
 		}
 		return rules.IDGit, rules.ReasonAllowed, true
 	}
