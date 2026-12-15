@@ -30,6 +30,7 @@ import (
 
 	"golang.org/x/net/http2"
 
+	"github.com/SuperJackfruitLabs/supertoolkit/internal/access"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/credential"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/egress"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/policy"
@@ -852,9 +853,13 @@ func (b *Broker) decide(r *http.Request, set *rules.Set, svc *policy.Service) (i
 	// Git's smart HTTP on a service with `git: true` is left to the agent's grants (accessDecide),
 	// which decide it by repository and verb; the local rules cover the API, and the path lies
 	// outside it. A method override is refused here as Evaluate would. The body is not read.
-	if _, _, git := gitRequest(r, svc); git {
+	if _, verb, git := gitRequest(r, svc); git {
 		if rules.HasMethodOverride(r.Header) {
 			return rules.IDMethodOverride, rules.ReasonMethodOverride, false
+		}
+		// Grants never widen the local rules: a push needs a preset that writes.
+		if access.Verb(verb) != access.Read && !presetWrites(svc.Entry().Forge.Preset) {
+			return rules.IDGitPushPreset, "git push needs preset pull-requests or maintain", false
 		}
 		return rules.IDGit, rules.ReasonAllowed, true
 	}
@@ -897,6 +902,12 @@ func (b *Broker) decide(r *http.Request, set *rules.Set, svc *policy.Service) (i
 		req.Body = buf
 	}
 	return evaluate(set, svc, req)
+}
+
+// presetWrites reports whether a forge preset allows changes to a repository. Only the presets
+// named here do; any other, known or not, refuses a git push.
+func presetWrites(preset string) bool {
+	return preset == "pull-requests" || preset == "maintain"
 }
 
 func evaluate(set *rules.Set, svc *policy.Service, req rules.Request) (id, reason string, ok bool) {

@@ -773,3 +773,29 @@ func TestGitOnAForgeWithoutARuleSetIsRefused(t *testing.T) {
 	st, body := r.send(t, "GET", "forge.example.test", "/acme/web.git/info/refs?service=git-upload-pack", PlaceholderFor("forge", prnOwn))
 	r.refused(t, st, body, rules.IDNoRuleSet)
 }
+
+// Grants never widen the local rules: under a preset that cannot write, a git push (its discovery
+// and its POST) is refused before the grants are asked, even for an agent that may propose. A
+// fetch is unaffected.
+func TestGitPushRefusedByReadPreset(t *testing.T) {
+	for _, preset := range []string{"read", "issues", "none"} {
+		for _, c := range []struct{ method, path string }{
+			{"GET", "/acme/web.git/info/refs?service=git-receive-pack"},
+			{"POST", "/acme/web.git/git-receive-pack"},
+		} {
+			r := newAccessRigGit(t, preset, true, true)
+			st, body := r.send(t, c.method, "forge.example.test", c.path, PlaceholderFor("forge", prnOwn))
+			r.refused(t, st, body, rules.IDGitPushPreset)
+		}
+		for _, c := range []struct{ method, path string }{
+			{"GET", "/acme/web.git/info/refs?service=git-upload-pack"},
+			{"POST", "/acme/web.git/git-upload-pack"},
+		} {
+			r := newAccessRigGit(t, preset, true, true)
+			st, body := r.send(t, c.method, "forge.example.test", c.path, PlaceholderFor("forge", prnOwn))
+			if st != 200 || len(r.upstream()) != 1 {
+				t.Fatalf("%s: fetch %s %s = %d %q, want 200 forwarded", preset, c.method, c.path, st, body)
+			}
+		}
+	}
+}

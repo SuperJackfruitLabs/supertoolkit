@@ -9,6 +9,10 @@ import (
 // leaves it to the agent's grants.
 const IDGit = "builtin:git"
 
+// IDGitPushPreset refuses a git push on a service whose preset cannot write (read, issues,
+// none): a grant never widens the local rules, and those presets allow no change to a repository.
+const IDGitPushPreset = "builtin:git-push-preset"
+
 const (
 	gitUploadPack  = "git-upload-pack"
 	gitReceivePack = "git-receive-pack"
