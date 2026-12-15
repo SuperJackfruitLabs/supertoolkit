@@ -241,11 +241,20 @@ func SecretSource(cfg *policy.Config, store *credential.Store, acqs *Acquirers) 
 				if err != nil {
 					return "", err
 				}
-				if store.Has(slot) {
+				// Exists, not Has: a slot the store cannot look at is an error, not "none".
+				own, err := store.Exists(slot)
+				if err != nil {
+					return "", err
+				}
+				if own {
 					return store.Get(slot)
 				}
 			}
-			if !store.Has(service) {
+			shared, err := store.Exists(service)
+			if err != nil {
+				return "", err
+			}
+			if !shared {
 				return "", fmt.Errorf("%s: %w", service, credential.ErrNoCredential)
 			}
 		}

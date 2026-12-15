@@ -122,3 +122,32 @@ func TestForgetCachedTokensCoversEveryAgentsSlot(t *testing.T) {
 		t.Fatalf("after forgetting forge: %v", got)
 	}
 }
+
+// Exists tells "not stored" apart from a store it cannot look in: only a missing file is
+// (false, nil); any other stat error is returned, never read as not stored.
+func TestStoreExistsSeparatesMissingFromUnreadable(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "state")
+	s, err := OpenStore(dir, "passphrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.Exists("forge"); ok || err != nil {
+		t.Fatalf("Exists(missing) = %v, %v; want false, nil", ok, err)
+	}
+	if err := s.Put("forge", "tok"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.Exists("forge"); !ok || err != nil {
+		t.Fatalf("Exists(stored) = %v, %v; want true, nil", ok, err)
+	}
+	// The store directory replaced by a file: a stat inside it fails with ENOTDIR, as root too.
+	if err := os.RemoveAll(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := s.Exists("forge"); ok || err == nil {
+		t.Fatalf("Exists(unreadable) = %v, %v; want an error", ok, err)
+	}
+}

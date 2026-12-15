@@ -53,7 +53,8 @@ An exact `owner/repo` grant always matches, case-insensitively. `owner/*` matche
 of that owner except one the forge marks with the topic `agents-closed`; the broker reads that list
 from the forge's repository search with the service's shared credential, through the same upstream
 transport it forwards with. A stored shared credential is the only one used: if it cannot be read,
-the list fails. With no shared credential stored, the broker reads the list once with each agent
+the list fails, and so does a store the broker cannot look in (only a missing file counts as no
+shared credential). With no shared credential stored, the broker reads the list once with each agent
 in `principals` that has a credential of its own and takes the union, so a repository closed to
 any of them is closed; if any of those credentials or reads fails, the whole list fails. If the list cannot be read in full, every repository counts as closed
 for that snapshot, so only exact grants pass: the reason is logged like a refresh failure, and

@@ -43,7 +43,7 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
   works as before; an agent with none on a service with no shared one is refused with the new rule
   id `access:no-credential` (in git's protocol on git's discovery and push), never a `502` and
   never forwarded. The `agents-closed` list is read with the shared credential when one is stored
-  (one that cannot be read fails the list, as before); without one, with each agent's own
+  (one that cannot be read, or a store that cannot be looked in, fails the list); without one, with each agent's own
   credential, joined, and any failing read fails the list; with neither, `owner/*` grants stay
   paused as before. `stk doctor` reports such a service with how many agents have their own
   credential, and warns while any listed agent has none.

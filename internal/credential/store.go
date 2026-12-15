@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -311,4 +312,19 @@ func (s *Store) Fields(service string) []string {
 func (s *Store) Has(service string) bool {
 	_, err := os.Stat(s.path(service))
 	return err == nil
+}
+
+// Exists is Has for a decision that must fail closed: (false, nil) only when the credential's file
+// does not exist; any other stat error (permissions, I/O, a path that is not a directory) is
+// returned, never read as "not stored".
+func (s *Store) Exists(service string) (bool, error) {
+	_, err := os.Stat(s.path(service))
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, fs.ErrNotExist):
+		return false, nil
+	default:
+		return false, fmt.Errorf("the credential store could not be read for %q", service)
+	}
 }
