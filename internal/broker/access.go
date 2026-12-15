@@ -17,6 +17,8 @@ type AccessDecider interface {
 	Decide(principal, system, repo string, verb access.Verb) access.Decision
 	// Identity decides a request that names no repository.
 	Identity(principal string) access.Decision
+	// Account is principal's account on system, "" when unknown, not loaded or not active.
+	Account(principal, system string) string
 }
 
 var _ AccessDecider = (*access.Cache)(nil)

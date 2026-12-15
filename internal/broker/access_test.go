@@ -3,6 +3,7 @@ package broker
 import (
 	"context"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -35,9 +36,9 @@ const (
 )
 
 // accessGrants is the fake accounts' answer: propose on acme/* for prnOwn and prnShared, read on
-// acme/* for prnRead.
+// acme/* for prnRead. Only prnOwn has a forge account (coder-kai).
 var accessGrants = fmt.Sprintf(`{"policyVersion":7,"generatedAt":"2026-12-14T10:00:00Z","principals":[
-{"principal":%q,"status":"active","accounts":{},"grants":[{"system":"forge","resource":"acme/*","verbs":["propose"],"expiresAt":null,"source":"post:engineering"}]},
+{"principal":%q,"status":"active","accounts":{"forge":"coder-kai"},"grants":[{"system":"forge","resource":"acme/*","verbs":["propose"],"expiresAt":null,"source":"post:engineering"}]},
 {"principal":%q,"status":"active","accounts":{},"grants":[{"system":"forge","resource":"acme/*","verbs":["propose"],"expiresAt":null,"source":"post:engineering"}]},
 {"principal":%q,"status":"active","accounts":{},"grants":[{"system":"forge","resource":"acme/*","verbs":["read"],"expiresAt":null,"source":"post:readers"}]}]}`,
 	prnOwn, prnShared, prnRead)
@@ -796,6 +797,138 @@ func TestGitPushRefusedByReadPreset(t *testing.T) {
 			if st != 200 || len(r.upstream()) != 1 {
 				t.Fatalf("%s: fetch %s %s = %d %q, want 200 forwarded", preset, c.method, c.path, st, body)
 			}
+		}
+	}
+}
+
+// do sends one request with authorization set to auth (none when auth is "") and returns the
+// status, the response headers and the body.
+func (r *accessRig) do(t *testing.T, method, host, path, auth string) (int, http.Header, string) {
+	t.Helper()
+	req, _ := http.NewRequestWithContext(context.Background(), method, "https://"+host+path, strings.NewReader(""))
+	if auth != "" {
+		req.Header.Set("Authorization", auth)
+	}
+	resp, err := r.client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, path, err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, resp.Header, string(body)
+}
+
+func basicAuth(user, pass string) string {
+	return "Basic " + base64.StdEncoding.EncodeToString([]byte(user+":"+pass))
+}
+
+// gitCalls are git's four smart-HTTP requests.
+var gitCalls = []struct{ method, path string }{
+	{"GET", "/acme/web.git/info/refs?service=git-upload-pack"},
+	{"POST", "/acme/web.git/git-upload-pack"},
+	{"GET", "/acme/web.git/info/refs?service=git-receive-pack"},
+	{"POST", "/acme/web.git/git-receive-pack"},
+}
+
+// gitForwardedAs asserts one forwarded request carrying want, and that the record does not hold
+// the credential.
+func (r *accessRig) gitForwardedAs(t *testing.T, st int, body, want, secret string) {
+	t.Helper()
+	if st != 200 {
+		t.Fatalf("got %d %q, want 200", st, body)
+	}
+	if hits := r.upstream(); len(hits) != 1 || hits[0].Auth != want {
+		t.Fatalf("the forge saw %+v, want one request with %q", hits, want)
+	}
+	rec := r.lastRecord(t)
+	for _, v := range []string{rec.Status, rec.AuthzFP, rec.Injected, rec.Rule, rec.Path} {
+		if strings.Contains(v, secret) {
+			t.Fatal("the record carries the credential")
+		}
+	}
+	if rec.Injected == "" {
+		t.Fatalf("record = %+v, want where the credential was injected", rec)
+	}
+}
+
+// Git authenticates with Basic: the agent's own credential goes as the password, and its forge
+// account as the user, whatever scheme the API uses.
+func TestGitInjectsBasicWithLogin(t *testing.T) {
+	for _, c := range gitCalls {
+		r := newAccessRigGit(t, "pull-requests", true, true)
+		st, _, body := r.do(t, c.method, "forge.example.test", c.path, "Bearer "+PlaceholderFor("forge", prnOwn))
+		r.gitForwardedAs(t, st, body, basicAuth("coder-kai", ownFake), ownFake)
+		if calls := r.sources(); len(calls) != 1 || calls[0] != "forge|"+prnOwn {
+			t.Fatalf("secret source calls = %v, want one for forge as %s", calls, prnOwn)
+		}
+	}
+}
+
+// git sends what a credential helper gives it as Basic: the placeholder as the password.
+func TestGitAcceptsPlaceholderAsBasicPassword(t *testing.T) {
+	for _, c := range gitCalls {
+		r := newAccessRigGit(t, "pull-requests", true, true)
+		st, _, body := r.do(t, c.method, "forge.example.test", c.path, basicAuth("x", PlaceholderFor("forge", prnOwn)))
+		r.gitForwardedAs(t, st, body, basicAuth("coder-kai", ownFake), ownFake)
+	}
+}
+
+// With no forge account the user is "stk"; the forge authenticates by the token.
+func TestGitBasicUserWithoutAccount(t *testing.T) {
+	r := newAccessRigGit(t, "pull-requests", true, true)
+	st, _, body := r.do(t, "GET", "forge.example.test", "/acme/web.git/info/refs?service=git-upload-pack",
+		"Bearer "+PlaceholderFor("forge", prnShared))
+	r.gitForwardedAs(t, st, body, basicAuth("stk", sharedFake), sharedFake)
+}
+
+// git sends no credential until challenged: a git request with none gets 401 and a Basic
+// challenge, nothing forwarded and no credential read. Any other request with none is refused.
+func TestGitNoAuthorizationGetsChallenge(t *testing.T) {
+	for _, c := range gitCalls {
+		r := newAccessRigGit(t, "pull-requests", true, true)
+		st, hdr, body := r.do(t, c.method, "forge.example.test", c.path, "")
+		if st != http.StatusUnauthorized || hdr.Get("WWW-Authenticate") != `Basic realm="supertoolkit"` {
+			t.Fatalf("%s %s = %d %v %q, want 401 with a Basic challenge", c.method, c.path, st, hdr, body)
+		}
+		if len(r.upstream()) != 0 || len(r.sources()) != 0 {
+			t.Fatalf("upstream %+v sources %v, want nothing sent and no credential read", r.upstream(), r.sources())
+		}
+		if rec := r.lastRecord(t); rec.Rule != RuleAccessNoPrincipal || !strings.HasPrefix(rec.Status, "401") || rec.PolicyVersion != 7 {
+			t.Fatalf("record = %+v, want a 401 by %s", rec, RuleAccessNoPrincipal)
+		}
+		if r.broker.Stats().Denied != 1 {
+			t.Fatalf("stats %+v, want one denial", r.broker.Stats())
+		}
+	}
+	r := newAccessRigGit(t, "pull-requests", true, true)
+	st, hdr, body := r.do(t, "GET", "forge.example.test", "/api/v1/repos/acme/web", "")
+	if hdr.Get("WWW-Authenticate") != "" {
+		t.Fatalf("an API request was challenged: %v", hdr)
+	}
+	r.refused(t, st, body, RuleAccessNoPrincipal)
+}
+
+// API requests on a git service keep the scheme the service is configured with.
+func TestAPIInjectionUnchanged(t *testing.T) {
+	for scheme, want := range map[string]string{"bearer": "Bearer " + ownFake, "token": "token " + ownFake} {
+		r := newAccessRigGit(t, "pull-requests", true, true)
+		if scheme != "bearer" {
+			cfg := loadCfg(t, strings.Replace(strings.Replace(governedPolicy(r.broker.Config().Access().Accounts, "pull-requests"),
+				"    system: forge\n", "    system: forge\n    git: true\n", 1), "scheme: bearer\n    env_var: FORGE_TOKEN", "scheme: token\n    env_var: FORGE_TOKEN", 1))
+			if err := r.broker.Reload(cfg); err != nil {
+				t.Fatal(err)
+			}
+		}
+		st, _, body := r.do(t, "POST", "forge.example.test", "/api/v1/repos/acme/web/pulls", "Bearer "+PlaceholderFor("forge", prnOwn))
+		r.gitForwardedAs(t, st, body, want, ownFake)
+	}
+}
+
+// A forge account that cannot stand as a Basic user is replaced by "stk", never sent mangled.
+func TestGitUser(t *testing.T) {
+	for in, want := range map[string]string{"coder-kai": "coder-kai", "": "stk", "a:b": "stk", "a b": "stk", "a\nb": "stk", "a\x7fb": "stk"} {
+		if got := gitUser(in); got != want {
+			t.Errorf("gitUser(%q) = %q, want %q", in, got, want)
 		}
 	}
 }

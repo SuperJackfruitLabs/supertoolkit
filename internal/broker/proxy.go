@@ -700,7 +700,10 @@ See docs/limitations.md.
 	// decided by its capability policy, so `approval` and `deny` hold on this path too.
 	// A service governed by grants first needs a configured agent named in its placeholder; no
 	// credential is read for any other.
+	// git sends no credential until it is challenged, so a git request with none is answered with
+	// a Basic challenge rather than refused: the credential helper then supplies the placeholder.
 	principal, governed := "", svc.System() != ""
+	_, _, isGit := gitRequest(r, svc)
 	if governed {
 		if d, sudo := accessSudo(r); sudo {
 			b.refuse(w, rec, d.Rule, d.Reason)
@@ -709,6 +712,10 @@ See docs/limitations.md.
 		p, d, ok := b.accessIdentify(r, svc)
 		principal, rec.Principal, rec.PolicyVersion = p, p, d.PolicyVersion
 		if !ok {
+			if isGit && d.Rule == RuleAccessNoPrincipal && r.Header.Get("Authorization") == "" {
+				b.challenge(w, rec, d.Rule)
+				return
+			}
 			b.refuse(w, rec, d.Rule, d.Reason)
 			return
 		}
@@ -758,7 +765,15 @@ See docs/limitations.md.
 			http.Error(w, "supertoolkit: no credential for "+svc.Name, http.StatusBadGateway)
 			return
 		}
-		if where, ok := credential.Inject(r, Placeholder(svc.Name), secret, entry.Placement, entry.Field); ok {
+		if governed && isGit {
+			// git authenticates with Basic whatever the API's scheme: the agent's forge account as
+			// the user (the forge authenticates by the token, so "stk" stands in when there is
+			// none), its credential as the password. The placeholder was already checked to name
+			// this agent for this service.
+			credential.ReplaceBasic(r, gitUser(b.access.Account(principal, svc.System())), secret)
+			b.swap.Add(1)
+			rec.Injected = "authorization: basic (git)"
+		} else if where, ok := credential.Inject(r, Placeholder(svc.Name), secret, entry.Placement, entry.Field); ok {
 			b.swap.Add(1)
 			rec.Injected = where
 		}
@@ -833,6 +848,28 @@ func (b *Broker) refuse(w http.ResponseWriter, rec Record, id, reason string) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
 	fmt.Fprintf(w, "supertoolkit denied this request: rule %s (%s). Nothing was sent.\n", id, reason)
+}
+
+// challenge answers a git request that carries no credential: 401 with a Basic challenge, so git
+// asks its credential helper and retries. It is recorded as a refusal by id; nothing is sent.
+func (b *Broker) challenge(w http.ResponseWriter, rec Record, id string) {
+	b.denied.Add(1)
+	rec.Rule = id
+	rec.Status = "401 challenged: " + id
+	b.record(rec)
+	w.Header().Set("WWW-Authenticate", `Basic realm="supertoolkit"`)
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.WriteHeader(http.StatusUnauthorized)
+	fmt.Fprintf(w, "supertoolkit: rule %s (git sent no credential: give the placeholder `stk run --principal` or `stk env --principal` gives as the password). Nothing was sent.\n", id)
+}
+
+// gitUser is the Basic user for a git request: the agent's forge account, or "stk" when it has
+// none or one that cannot stand as a Basic user.
+func gitUser(account string) string {
+	if account == "" || strings.ContainsFunc(account, func(c rune) bool { return c == ':' || c <= ' ' || c == 0x7f }) {
+		return "stk"
+	}
+	return account
 }
 
 // GraphQLRuleID names the built-in deny on a forge's GraphQL endpoint.

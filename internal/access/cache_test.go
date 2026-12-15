@@ -375,3 +375,30 @@ func TestRunRefreshesUntilCancelled(t *testing.T) {
 		t.Fatalf("got %+v", d)
 	}
 }
+
+// Account is the principal's account on a system, from the last snapshot; "" whenever the
+// principal is not an active, configured one or has none there.
+func TestAccountFromSnapshot(t *testing.T) {
+	f := newFake(t, strings.Replace(grantsBody(3, proposeWeb), `"accounts":{"forge":"agent-a"}`, `"accounts":{"forge":"coder-kai"}`, 1))
+	c := testCache(f, newClock(), nil)
+	if got := c.Account(prnA, "forge"); got != "" {
+		t.Fatalf("before the first load Account = %q, want none", got)
+	}
+	if err := c.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ name, principal, system, want string }{
+		{"active", prnA, "forge", "coder-kai"},
+		{"unknown system", prnA, "github", ""},
+		{"suspended", prnB, "forge", ""},
+		{"not configured on this node", prnOff, "forge", ""},
+		{"no principal", "", "forge", ""},
+	} {
+		if got := c.Account(tc.principal, tc.system); got != tc.want {
+			t.Errorf("%s: Account = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	if got := NewLive().Account(prnA, "forge"); got != "" {
+		t.Errorf("an empty Live: Account = %q, want none", got)
+	}
+}

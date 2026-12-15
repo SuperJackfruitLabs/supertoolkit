@@ -145,3 +145,19 @@ func TestInjectSchemeHeaderNeedsAScheme(t *testing.T) {
 		t.Error("substituted with no scheme word to write")
 	}
 }
+
+// ReplaceBasic sets Basic credentials whatever the request carried: git authenticates with Basic
+// even where the API takes a bearer token.
+func TestReplaceBasic(t *testing.T) {
+	want := "Basic " + base64.StdEncoding.EncodeToString([]byte("coder-kai:"+secret))
+	for _, prior := range []string{"", "Bearer " + ph, "Basic " + base64.StdEncoding.EncodeToString([]byte("x:"+ph))} {
+		r := req(t, "https://forge.example.test/acme/web.git/info/refs?service=git-upload-pack")
+		if prior != "" {
+			r.Header.Set("Authorization", prior)
+		}
+		ReplaceBasic(r, "coder-kai", secret)
+		if got := r.Header.Values("Authorization"); len(got) != 1 || got[0] != want {
+			t.Fatalf("prior %q: Authorization = %q, want %q", prior, got, want)
+		}
+	}
+}

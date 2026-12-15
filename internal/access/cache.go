@@ -354,3 +354,13 @@ func (c *Cache) Decide(principal, system, repo string, verb Verb) Decision {
 	}
 	return deny("access:no-grant", "no grant gives "+string(verb)+" on this repository", v)
 }
+
+// Account is principal's account on system from the last snapshot: "" before the first load, for
+// a principal that is not configured here or not active, and when it has none on that system.
+func (c *Cache) Account(principal, system string) string {
+	_, p, d := c.check(principal)
+	if d != nil {
+		return ""
+	}
+	return p.Accounts[system]
+}

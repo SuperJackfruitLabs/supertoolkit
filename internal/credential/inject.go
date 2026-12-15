@@ -89,6 +89,13 @@ func Inject(r *http.Request, placeholder, secret string, p catalog.Placement, fi
 	return "", false
 }
 
+// ReplaceBasic sets Authorization to Basic credentials for user and secret, replacing whatever the
+// request carried. It is for a caller that has already decided the request is the placeholder's:
+// git authenticates with Basic even where the service's API takes another scheme.
+func ReplaceBasic(r *http.Request, user, secret string) {
+	r.Header.Set("Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(user+":"+secret)))
+}
+
 // cutPrefixFold trims a case-insensitive prefix. Auth scheme names are
 // case-insensitive per RFC 7235, and clients do vary.
 func cutPrefixFold(s, prefix string) (string, bool) {

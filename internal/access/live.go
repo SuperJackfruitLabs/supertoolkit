@@ -152,3 +152,11 @@ func (l *Live) Identity(principal string) Decision {
 	}
 	return notConfigured
 }
+
+// Account delegates to the installed cache; "" when none is.
+func (l *Live) Account(principal, system string) string {
+	if c := l.cur.Load(); c != nil {
+		return c.Account(principal, system)
+	}
+	return ""
+}
