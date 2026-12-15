@@ -82,7 +82,6 @@ func TestDecidePush(t *testing.T) {
 	}
 }
 
-// The branch-name refusal tells the agent where it may push.
 // The own namespace is matched with ASCII case folding only: a Unicode fold (Kelvin sign for k,
 // long s for s) never makes another name the agent's.
 func TestDecidePushOwnMatchIsASCII(t *testing.T) {
@@ -97,6 +96,7 @@ func TestDecidePushOwnMatchIsASCII(t *testing.T) {
 	}
 }
 
+// The branch-name refusal tells the agent where it may push.
 func TestDecidePushBranchNameReason(t *testing.T) {
 	refs, _ := DecidePush("coder-kai", []RefUpdate{{zeroOID, oidA, "refs/heads/main"}}, branchesOf(nil, nil, nil))
 	if refs[0].Reason != "push to coder-kai/… or card/…" {
@@ -358,7 +358,6 @@ func TestGitPushPlainReportWithoutSideband(t *testing.T) {
 	}
 }
 
-// git's probe before a large push is forwarded untouched, with no branch read.
 // More than 256 refs in one push is refused before any credential read or forge call.
 func TestGitPushTooManyRefsRefused(t *testing.T) {
 	lines := func(n int) []string {
@@ -406,6 +405,7 @@ func TestGitPushWithoutAccount(t *testing.T) {
 	}
 }
 
+// git's probe before a large push is forwarded untouched, with no branch read.
 func TestGitPushProbeForwarded(t *testing.T) {
 	r := newAccessRigGit(t, "pull-requests", true, true)
 	st, _, resp := r.push(t, prnOwn, "0000", nil)
