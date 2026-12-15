@@ -27,20 +27,26 @@ func branchesOf(m map[string]BranchState, err error, asked *[]string) func(strin
 	}
 }
 
-func TestDecidePush(t *testing.T) {
-	open := map[string]BranchState{
-		"coder-kai/old": {Exists: true, CanPush: true},
-		"card/card_1":   {Exists: true, CanPush: true},
-		"card/locked":   {Exists: true, CanPush: false},
-	}
-	for _, c := range []struct {
-		name     string
-		old, new string
-		ref      string
-		branches map[string]BranchState
-		readErr  error
-		rule     string // "" is allowed
-	}{
+// decidePushCase is one ref of a push by coder-kai and the rule expected to decide it.
+type decidePushCase struct {
+	name     string
+	old, new string
+	ref      string
+	branches map[string]BranchState
+	readErr  error
+	rule     string // "" is allowed
+}
+
+var openBranches = map[string]BranchState{
+	"coder-kai/old": {Exists: true, CanPush: true},
+	"card/card_1":   {Exists: true, CanPush: true},
+	"card/locked":   {Exists: true, CanPush: false},
+}
+
+// agentPushCases is the agent's ref policy (rules 1–7), which the agent ref set keeps exactly.
+func agentPushCases() []decidePushCase {
+	open := openBranches
+	return []decidePushCase{
 		{"own create", zeroOID, oidA, "refs/heads/coder-kai/x", open, nil, ""},
 		{"own update or force", oidA, oidB, "refs/heads/coder-kai/old", open, nil, ""},
 		{"own delete", oidA, zeroOID, "refs/heads/coder-kai/old", open, nil, ""},
@@ -64,22 +70,145 @@ func TestDecidePush(t *testing.T) {
 		{"Kelvin sign is not k", zeroOID, oidA, "refs/heads/\u212aoder-kai/x", open, nil, "access:git-branch-name"},
 		{"C1 control", zeroOID, oidA, "refs/heads/coder-kai/a\u0085b", open, nil, "access:git-ref"},
 		{"C1 control CSI", zeroOID, oidA, "refs/heads/card/a\u009bb", open, nil, "access:git-ref"},
-	} {
+	}
+}
+
+// checkDecision runs one case through decide and checks the rule that decided it.
+func checkDecision(t *testing.T, c decidePushCase, decide func([]RefUpdate, func(string) (BranchState, error)) ([]RefDecision, bool)) {
+	t.Helper()
+	refs, ok := decide([]RefUpdate{{c.old, c.new, c.ref}}, branchesOf(c.branches, c.readErr, nil))
+	if len(refs) != 1 || refs[0].Ref != c.ref {
+		t.Fatalf("refs = %+v", refs)
+	}
+	if c.rule == "" {
+		if !ok || !refs[0].Allow || refs[0].Rule != "" {
+			t.Fatalf("got %+v ok=%v, want allowed", refs[0], ok)
+		}
+		return
+	}
+	if ok || refs[0].Allow || refs[0].Rule != c.rule || refs[0].Reason == "" {
+		t.Fatalf("got %+v ok=%v, want refused by %s", refs[0], ok, c.rule)
+	}
+}
+
+func TestDecidePush(t *testing.T) {
+	for _, c := range agentPushCases() {
 		t.Run(c.name, func(t *testing.T) {
-			refs, ok := DecidePush("coder-kai", []RefUpdate{{c.old, c.new, c.ref}}, branchesOf(c.branches, c.readErr, nil))
-			if len(refs) != 1 || refs[0].Ref != c.ref {
-				t.Fatalf("refs = %+v", refs)
-			}
-			if c.rule == "" {
-				if !ok || !refs[0].Allow || refs[0].Rule != "" {
-					t.Fatalf("got %+v ok=%v, want allowed", refs[0], ok)
-				}
-				return
-			}
-			if ok || refs[0].Allow || refs[0].Rule != c.rule || refs[0].Reason == "" {
-				t.Fatalf("got %+v ok=%v, want refused by %s", refs[0], ok, c.rule)
-			}
+			checkDecision(t, c, func(u []RefUpdate, br func(string) (BranchState, error)) ([]RefDecision, bool) {
+				return DecidePush("coder-kai", u, br)
+			})
 		})
+	}
+}
+
+// Bench bookkeeping refs: a checkpoint branch id and a pin's bench id and generation are 32
+// lower-case hex digits.
+const (
+	benchID   = "0123456789abcdef0123456789abcdef"
+	benchGen  = "fedcba9876543210fedcba9876543210"
+	benchCP   = "refs/heads/superbench/checkpoints/" + benchID
+	benchPin  = "refs/tags/superbench/pins/" + benchID + "/" + benchGen + "/web"
+	benchPins = "refs/tags/superbench/pins/" + benchID + "/" + benchGen + "/"
+)
+
+// The agent ref set is the 5a policy exactly: every 5a case decides the same, and the bench
+// bookkeeping refs are refused as any other tag or branch.
+func TestDecidePushAgentUnchanged(t *testing.T) {
+	cases := append(agentPushCases(),
+		decidePushCase{"pin is a tag", zeroOID, oidA, benchPin, nil, nil, "access:git-tag"},
+		decidePushCase{"checkpoint is another branch", zeroOID, oidA, benchCP, nil, nil, "access:git-branch-name"},
+	)
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			checkDecision(t, c, func(u []RefUpdate, br func(string) (BranchState, error)) ([]RefDecision, bool) {
+				return DecidePushWith(RefSetAgent, "coder-kai", u, br)
+			})
+			checkDecision(t, c, func(u []RefUpdate, br func(string) (BranchState, error)) ([]RefDecision, bool) {
+				return DecidePush("coder-kai", u, br)
+			})
+		})
+	}
+}
+
+// The bench ref set adds SuperBench's checkpoint branch (created and updated, never deleted) and
+// its pin tags (created only) to the agent's rules, for any principal.
+func TestDecidePushBench(t *testing.T) {
+	open := map[string]BranchState{
+		"superbench/checkpoints/" + benchID:                 {Exists: true, CanPush: true},
+		"superbench/checkpoints/" + strings.Repeat("9", 32): {Exists: true, CanPush: false},
+		"card/c1": {Exists: true, CanPush: true},
+	}
+	cases := []decidePushCase{
+		{"checkpoint create", zeroOID, oidA, "refs/heads/superbench/checkpoints/" + strings.Repeat("a", 32), open, nil, ""},
+		{"checkpoint update", oidA, oidB, benchCP, open, nil, ""},
+		{"checkpoint delete", oidA, zeroOID, benchCP, open, nil, "access:git-delete"},
+		{"checkpoint not hex", zeroOID, oidA, "refs/heads/superbench/checkpoints/xyz", open, nil, "access:git-branch-name"},
+		{"checkpoint upper-case hex", zeroOID, oidA, "refs/heads/superbench/checkpoints/" + strings.ToUpper(benchID), open, nil, "access:git-branch-name"},
+		{"checkpoint 31 digits", zeroOID, oidA, "refs/heads/superbench/checkpoints/" + benchID[:31], open, nil, "access:git-branch-name"},
+		{"checkpoint nested", zeroOID, oidA, benchCP + "/x", open, nil, "access:git-branch-name"},
+		{"checkpoints itself", zeroOID, oidA, "refs/heads/superbench/checkpoints", open, nil, "access:git-branch-name"},
+		{"other superbench branch", zeroOID, oidA, "refs/heads/superbench/x", open, nil, "access:git-branch-name"},
+		{"checkpoint protected", oidA, oidB, "refs/heads/superbench/checkpoints/" + strings.Repeat("9", 32), open, nil, "access:git-protected"},
+		{"checkpoint forge unreachable", oidA, oidB, benchCP, open, errors.New("down"), "access:git-forge-unreachable"},
+		{"pin create", zeroOID, oidA, benchPin, open, nil, ""},
+		{"pin create, member with _ and -", zeroOID, oidA, benchPins + "a_b-1", open, nil, ""},
+		{"pin create, 64-byte member", zeroOID, oidA, benchPins + "a" + strings.Repeat("b", 63), open, nil, ""},
+		{"pin update", oidA, oidB, benchPin, open, nil, "access:git-pin"},
+		{"pin delete", oidA, zeroOID, benchPin, open, nil, "access:git-pin"},
+		{"pin with no member", zeroOID, oidA, "refs/tags/superbench/pins/" + benchID + "/" + benchGen, open, nil, "access:git-tag"},
+		{"pin with an empty member", zeroOID, oidA, benchPins, open, nil, "access:git-tag"},
+		{"pin with upper-case hex", zeroOID, oidA, "refs/tags/superbench/pins/" + strings.ToUpper(benchID) + "/" + benchGen + "/web", open, nil, "access:git-tag"},
+		{"pin with a short generation", zeroOID, oidA, "refs/tags/superbench/pins/" + benchID + "/" + benchGen[:31] + "/web", open, nil, "access:git-tag"},
+		{"pin member starting with -", zeroOID, oidA, benchPins + "-x", open, nil, "access:git-tag"},
+		{"pin member with upper case", zeroOID, oidA, benchPins + "Web", open, nil, "access:git-tag"},
+		{"pin member of 65 bytes", zeroOID, oidA, benchPins + "a" + strings.Repeat("b", 64), open, nil, "access:git-tag"},
+		{"pin nested deeper", zeroOID, oidA, benchPin + "/x", open, nil, "access:git-tag"},
+		{"another tag", zeroOID, oidA, "refs/tags/v1", open, nil, "access:git-tag"},
+		{"card still allowed", oidA, oidB, "refs/heads/card/c1", open, nil, ""},
+		{"card delete still refused", oidA, zeroOID, "refs/heads/card/c1", open, nil, "access:git-delete"},
+		{"own still allowed", zeroOID, oidA, "refs/heads/coder-kai/x", open, nil, ""},
+		{"main still refused", oidA, oidB, "refs/heads/main", open, nil, "access:git-branch-name"},
+		{"notes still refused", zeroOID, oidA, "refs/notes/x", open, nil, "access:git-ref"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			checkDecision(t, c, func(u []RefUpdate, br func(string) (BranchState, error)) ([]RefDecision, bool) {
+				return DecidePushWith(RefSetBench, "coder-kai", u, br)
+			})
+		})
+	}
+	// Any principal may push them, with or without a forge account.
+	for _, login := range []string{"", "stk", "superbench"} {
+		refs, ok := DecidePushWith(RefSetBench, login, []RefUpdate{{zeroOID, oidA, benchPin}, {oidA, oidB, benchCP}}, branchesOf(open, nil, nil))
+		if !ok {
+			t.Fatalf("login %q: %+v, want both allowed", login, refs)
+		}
+		refs, _ = DecidePushWith(RefSetBench, login, []RefUpdate{{oidA, zeroOID, benchCP}}, branchesOf(open, nil, nil))
+		if refs[0].Rule != "access:git-delete" {
+			t.Fatalf("login %q: checkpoint delete = %+v, want access:git-delete", login, refs)
+		}
+	}
+	// A pin is never read from the forge; a checkpoint branch is.
+	var asked []string
+	if _, ok := DecidePushWith(RefSetBench, "coder-kai", []RefUpdate{{zeroOID, oidA, benchPin}, {oidA, oidB, benchCP}}, branchesOf(open, nil, &asked)); !ok {
+		t.Fatal("pin and checkpoint refused")
+	}
+	if strings.Join(asked, ",") != "superbench/checkpoints/"+benchID {
+		t.Fatalf("branch reads %v, want the checkpoint branch only", asked)
+	}
+	// The reason says what a pin allows.
+	refs, _ := DecidePushWith(RefSetBench, "coder-kai", []RefUpdate{{oidA, oidB, benchPin}}, branchesOf(open, nil, nil))
+	if refs[0].Reason != "a pin tag can only be created" {
+		t.Fatalf("reason = %q", refs[0].Reason)
+	}
+}
+
+// A ref set the broker does not know refuses every ref: it never falls back to another set.
+func TestDecidePushUnknownRefSetRefuses(t *testing.T) {
+	var asked []string
+	refs, ok := DecidePushWith(RefSet(99), "coder-kai", []RefUpdate{{zeroOID, oidA, "refs/heads/card/c1"}}, branchesOf(nil, nil, &asked))
+	if ok || refs[0].Allow || refs[0].Rule != "access:git-ref" || len(asked) != 0 {
+		t.Fatalf("refs = %+v ok=%v asked=%v, want refused by access:git-ref with no branch read", refs, ok, asked)
 	}
 }
 
@@ -547,4 +676,34 @@ func TestGitDiscoveryRefusalsAnswerInGitProtocol(t *testing.T) {
 			}
 		})
 	}
+}
+
+// benchKeys makes the governed forge a bench service.
+const benchKeys = "    git: true\n    git_refs: bench\n"
+
+// Through the broker, a bench service forwards a pin create and a checkpoint push, reading only
+// the checkpoint branch from the forge; a service without git_refs refuses the pin as a tag.
+func TestGitPushBenchRefsThroughBroker(t *testing.T) {
+	r := newAccessRigWith(t, "pull-requests", true, benchKeys)
+	r.branchReads(map[string]bool{}, 0)
+	body := pushBody(zeroOID+" "+oidA+" "+benchPin, zeroOID+" "+oidA+" "+benchCP, oidA+" "+oidB+" refs/heads/card/c1")
+	st, _, resp := r.push(t, prnOwn, body, nil)
+	hits := r.upstream()
+	if st != 200 || len(hits) != 3 || hits[2].Method != "POST" || hits[2].Body != body {
+		t.Fatalf("got %d %q, forge saw %+v, want two branch reads and the push", st, resp, hits)
+	}
+	if hits[0].Path != "/api/v1/repos/acme/web/branches/superbench%2Fcheckpoints%2F"+benchID || hits[1].Path != "/api/v1/repos/acme/web/branches/card%2Fc1" {
+		t.Fatalf("branch reads %q %q", hits[0].Path, hits[1].Path)
+	}
+	if rec := r.lastRecord(t); strings.Join(rec.Refs, ",") != benchPin+" allow,"+benchCP+" allow,refs/heads/card/c1 allow" {
+		t.Fatalf("record refs = %q", rec.Refs)
+	}
+
+	r = newAccessRigWith(t, "pull-requests", true, benchKeys)
+	st, hdr, resp := r.push(t, prnOwn, pushBody(oidA+" "+oidB+" "+benchPin), nil)
+	r.pushRefused(t, st, hdr, resp, "access:git-pin", 0)
+
+	r = newAccessRigGit(t, "pull-requests", true, true)
+	st, hdr, resp = r.push(t, prnOwn, pushBody(zeroOID+" "+oidA+" "+benchPin), nil)
+	r.pushRefused(t, st, hdr, resp, "access:git-tag", 0)
 }

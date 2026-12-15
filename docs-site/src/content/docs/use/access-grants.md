@@ -142,7 +142,8 @@ supertoolkit denied this request: rule access:no-grant (no grant gives propose o
 | `access:git-tag` | a push updates a tag |
 | `access:git-ref` | a pushed ref outside `refs/heads/` or one git would refuse, or a push command list the broker cannot read |
 | `access:git-branch-name` | a pushed branch outside the agent's `<login>/**` and `card/**` |
-| `access:git-delete` | a push deletes a `card/**` branch |
+| `access:git-delete` | a push deletes a `card/**` branch, or a checkpoint branch under `git_refs: bench` |
+| `access:git-pin` | under `git_refs: bench`, a push updates or deletes a pin tag |
 | `access:git-protected` | a pushed branch exists and the forge does not let the agent's account push to it |
 | `access:git-forge-unreachable` | the forge could not say whether a pushed branch is protected |
 | `access:git-commands-too-long` | a push's command list is over 1 MiB or updates more than 256 refs |
@@ -241,6 +242,19 @@ from the repository's owners and admins.
    credential that cannot be read for these reads gets `502 no credential`,
    as any request would.
 7. One refused ref refuses the whole push. Nothing is forwarded.
+
+A service that serves SuperBench workspaces sets `git_refs: bench` beside
+`git: true` (any other value, or `git_refs` without `git: true`, fails to
+load). Any agent pushing through it may then also, before rules 1 and 5:
+
+- create and update `superbench/checkpoints/<id>` (`<id>` is 32 lower-case hex
+  digits), never delete it (`access:git-delete`); rule 6 applies;
+- create the tag `superbench/pins/<id>/<generation>/<member>` (both ids 32
+  lower-case hex digits, `<member>` matching `[a-z0-9][a-z0-9_-]{0,63}`), and
+  nothing else: an update or delete of a pin is refused (`access:git-pin`).
+
+Any other tag, or a ref of the wrong shape, is decided by rules 1–5 as before.
+A create of a pin that already exists is refused by the forge.
 
 A push may update at most 256 refs and its command list may be at most
 1 MiB (`access:git-commands-too-long`). A command list the broker cannot read

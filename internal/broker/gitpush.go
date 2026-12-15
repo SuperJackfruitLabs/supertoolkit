@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SuperJackfruitLabs/supertoolkit/internal/catalog"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/credential"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/policy"
 )
@@ -26,7 +27,37 @@ const (
 	RuleGitCommandsTooLong  = "access:git-commands-too-long"
 	RuleGitForgeUnreachable = "access:git-forge-unreachable"
 	RuleGitEncoding         = "access:git-encoding"
+	RuleGitPin              = "access:git-pin"
 )
+
+// RefSet is the set of rules a push is decided by.
+type RefSet int
+
+const (
+	// RefSetAgent is the agent's own: rules 1–7 of DecidePush.
+	RefSetAgent RefSet = iota
+	// RefSetBench is RefSetAgent plus SuperBench's bookkeeping refs, for any principal:
+	//
+	//  B1. refs/heads/superbench/checkpoints/<32 lower-case hex> may be created and updated, never
+	//      deleted (access:git-delete); rule 6 applies to it;
+	//  B2. refs/tags/superbench/pins/<32 hex>/<32 hex>/<member> may only be created (old all
+	//      zeros, new not): anything else is refused (access:git-pin). It is not read from the
+	//      forge. <member> is [a-z0-9][a-z0-9_-]{0,63}.
+	//
+	// B1 and B2 are decided before rules 1–5; every other ref is decided by them as for an agent.
+	RefSetBench
+)
+
+// RefSetFor is the ref set a service's `git_refs` names; ok is false for a value it does not know.
+func RefSetFor(gitRefs string) (RefSet, bool) {
+	switch gitRefs {
+	case "":
+		return RefSetAgent, true
+	case catalog.GitRefsBench:
+		return RefSetBench, true
+	}
+	return 0, false
+}
 
 // RefDecision is the decision on one ref of a push. Rule and Reason are set when Allow is false.
 type RefDecision struct {
@@ -53,6 +84,12 @@ type BranchState struct{ Exists, CanPush bool }
 // A login that is empty, that cannot stand as a Basic user, that names a path or that is "stk"
 // (the Basic user that stands in for none) or "card" gives no own namespace.
 func DecidePush(login string, updates []RefUpdate, branch func(name string) (BranchState, error)) (refs []RefDecision, ok bool) {
+	return DecidePushWith(RefSetAgent, login, updates, branch)
+}
+
+// DecidePushWith is DecidePush under the ref set set. A set it does not know refuses every ref
+// (access:git-ref) without asking the forge.
+func DecidePushWith(set RefSet, login string, updates []RefUpdate, branch func(name string) (BranchState, error)) (refs []RefDecision, ok bool) {
 	own := ""
 	if usableLogin(login) {
 		own = login
@@ -60,14 +97,28 @@ func DecidePush(login string, updates []RefUpdate, branch func(name string) (Bra
 	refs = make([]RefDecision, len(updates))
 	ok = true
 	for i, u := range updates {
-		refs[i] = decideRef(own, u)
+		switch set {
+		case RefSetAgent:
+			refs[i] = decideRef(own, u)
+		case RefSetBench:
+			var bench bool
+			if refs[i], bench = decideBenchRef(u); !bench {
+				refs[i] = decideRef(own, u)
+			}
+		default:
+			refs[i] = RefDecision{Ref: u.Ref, Rule: RuleGitRef, Reason: "this service's ref set is unknown"}
+		}
 		ok = ok && refs[i].Allow
 	}
 	if !ok {
 		return refs, false
 	}
 	for i, u := range updates {
-		name := strings.TrimPrefix(u.Ref, "refs/heads/")
+		// Only a branch is read from the forge: a pin tag (B2) is decided by its shape alone.
+		name, isBranch := strings.CutPrefix(u.Ref, "refs/heads/")
+		if !isBranch {
+			continue
+		}
 		st, err := branch(name)
 		switch {
 		case err != nil:
@@ -104,6 +155,51 @@ func decideRef(own string, u RefUpdate) RefDecision {
 		where = "push to " + own + "/… or card/…"
 	}
 	return refuse(RuleGitBranchName, where)
+}
+
+// Prefixes of SuperBench's bookkeeping refs.
+const (
+	benchCheckpointPrefix = "refs/heads/superbench/checkpoints/"
+	benchPinPrefix        = "refs/tags/superbench/pins/"
+)
+
+// decideBenchRef applies B1 and B2 to one ref; bench is false for a ref of neither shape, which
+// the agent's rules then decide.
+func decideBenchRef(u RefUpdate) (d RefDecision, bench bool) {
+	if id, ok := strings.CutPrefix(u.Ref, benchCheckpointPrefix); ok && isBenchID(id) {
+		if isZeroOID(u.New) {
+			return RefDecision{Ref: u.Ref, Rule: RuleGitDelete, Reason: "a checkpoint branch cannot be deleted"}, true
+		}
+		return RefDecision{Ref: u.Ref, Allow: true}, true
+	}
+	if rest, ok := strings.CutPrefix(u.Ref, benchPinPrefix); ok {
+		parts := strings.Split(rest, "/")
+		if len(parts) == 3 && isBenchID(parts[0]) && isBenchID(parts[1]) && isPinMember(parts[2]) {
+			if !isZeroOID(u.Old) || isZeroOID(u.New) {
+				return RefDecision{Ref: u.Ref, Rule: RuleGitPin, Reason: "a pin tag can only be created"}, true
+			}
+			return RefDecision{Ref: u.Ref, Allow: true}, true
+		}
+	}
+	return RefDecision{}, false
+}
+
+// isBenchID reports 32 lower-case hex digits: a bench id or a pin's generation.
+func isBenchID(s string) bool { return len(s) == 32 && isLowerHex(s) }
+
+// isPinMember reports a pin's member name: [a-z0-9][a-z0-9_-]{0,63}.
+func isPinMember(s string) bool {
+	if len(s) == 0 || len(s) > 64 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		lowerOrDigit := ('a' <= c && c <= 'z') || ('0' <= c && c <= '9')
+		if !lowerOrDigit && (i == 0 || (c != '_' && c != '-')) {
+			return false
+		}
+	}
+	return true
 }
 
 // asciiEqualFold is strings.EqualFold with ASCII case folding only: a Unicode fold (the Kelvin
@@ -258,7 +354,12 @@ func (b *Broker) checkPush(w http.ResponseWriter, r *http.Request, rec *Record, 
 	defer cancel()
 	// A credential that cannot be read is answered as for any request, not as a forge failure.
 	var credErr error
-	refs, ok := DecidePush(account, updates, func(name string) (BranchState, error) {
+	set, known := RefSetFor(svc.GitRefs())
+	if !known {
+		// A loaded policy never carries one; an unknown set is refused, never read as another.
+		set = RefSet(-1)
+	}
+	refs, ok := DecidePushWith(set, account, updates, func(name string) (BranchState, error) {
 		s, err := secret()
 		if err != nil {
 			credErr = err

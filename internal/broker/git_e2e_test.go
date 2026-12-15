@@ -36,11 +36,17 @@ const gitE2EURL = "https://forge.example.test/acme/web.git"
 // broker. The fake forge refuses any request that does not carry coder-kai's own credential.
 func newGitE2E(t *testing.T) *gitE2E {
 	t.Helper()
+	return newGitE2EWith(t, "    git: true\n")
+}
+
+// newGitE2EWith is newGitE2E with keys (whole YAML lines, git: true among them) on the forge.
+func newGitE2EWith(t *testing.T, keys string) *gitE2E {
+	t.Helper()
 	gitBin, err := exec.LookPath("git")
 	if err != nil {
 		t.Skip("git is not on PATH")
 	}
-	e := &gitE2E{rig: newAccessRigGit(t, "pull-requests", true, true), gitBin: gitBin, scratch: t.TempDir()}
+	e := &gitE2E{rig: newAccessRigWith(t, "pull-requests", true, keys), gitBin: gitBin, scratch: t.TempDir()}
 	e.home = filepath.Join(e.scratch, "home")
 	root := filepath.Join(e.scratch, "forge")
 	e.bare = filepath.Join(root, "acme", "web.git")
@@ -360,4 +366,79 @@ func TestGitLargePushRefused(t *testing.T) {
 	if pushes, _ := e.receivePackPOSTs(); pushes != 0 {
 		t.Fatalf("the forge received %d pushes", pushes)
 	}
+}
+
+// A bench service lets real git push a card branch, create a pin tag and create and update the
+// checkpoint branch. A pin that exists is never moved: git refuses to replace it, a forced push is
+// refused by the broker, and a create of it (old = zero) that reaches the forge is refused there.
+func TestGitBenchCheckpoint(t *testing.T) {
+	e := newGitE2EWith(t, benchKeys)
+	dir := e.clone(t)
+	e.mustGit(t, dir, "checkout", "-q", "-b", "card/c1")
+	first := e.commit(t, dir, "card.txt", "one\n")
+	e.as(t, prnOwn, dir, true, "push", "-q", "origin", "card/c1")
+	e.mustGit(t, dir, "tag", strings.TrimPrefix(benchPin, "refs/tags/"), first)
+	e.as(t, prnOwn, dir, true, "push", "-q", "origin", benchPin)
+	e.as(t, prnOwn, dir, true, "push", "-q", "origin", "HEAD:"+benchCP)
+	second := e.commit(t, dir, "card.txt", "two\n")
+	e.as(t, prnOwn, dir, true, "push", "-q", "origin", "HEAD:"+benchCP)
+	for ref, want := range map[string]string{"refs/heads/card/c1": first, benchPin: first, benchCP: second} {
+		if got := e.forgeRef(t, ref); got != want {
+			t.Fatalf("forge %s = %q, want %q", ref, got, want)
+		}
+	}
+
+	// git itself will not replace an existing tag.
+	pushesBefore, _ := e.receivePackPOSTs()
+	e.mustGit(t, dir, "tag", "-f", strings.TrimPrefix(benchPin, "refs/tags/"), second)
+	e.as(t, prnOwn, dir, false, "push", "origin", benchPin)
+	if pushes, _ := e.receivePackPOSTs(); pushes != pushesBefore {
+		t.Fatalf("git sent a push to replace an existing tag")
+	}
+	// Forced, it is an update, which the broker refuses.
+	out := e.as(t, prnOwn, dir, false, "push", "--force", "origin", benchPin)
+	e.refusedBy(t, out, "access:git-pin")
+	// A create of the existing pin (old = zero), as a retried checkpoint might send, is allowed by
+	// the broker and refused by the forge.
+	report := e.rawPush(t, prnOwn, zeroOID+" "+second+" "+benchPin)
+	if !strings.Contains(report, "ng "+benchPin) {
+		t.Fatalf("the forge answered %q, want the pin refused", report)
+	}
+	if rec := e.rig.lastRecord(t); strings.Join(rec.Refs, ",") != benchPin+" allow" {
+		t.Fatalf("record refs = %q, want the create allowed by the broker", rec.Refs)
+	}
+	if got := e.forgeRef(t, benchPin); got != first {
+		t.Fatalf("forge pin = %q after the refused replacements, want %q", got, first)
+	}
+
+	e.mustGit(t, dir, "tag", "v1")
+	out = e.as(t, prnOwn, dir, false, "push", "origin", "v1")
+	e.refusedBy(t, out, "access:git-tag")
+	if got := e.forgeRef(t, "refs/tags/v1"); got != "" {
+		t.Fatalf("forge v1 = %q after a refused push", got)
+	}
+}
+
+// rawPush sends one receive-pack command with an empty pack through the broker as principal and
+// returns the forge's report.
+func (e *gitE2E) rawPush(t *testing.T, principal, command string) string {
+	t.Helper()
+	pack, err := e.git(t, e.bare, nil, "pack-objects", "-q", "--stdout")
+	if err != nil || !strings.HasPrefix(pack, "PACK") {
+		t.Fatalf("empty pack: %v %q", err, pack)
+	}
+	body := pkt(command+"\x00report-status\n") + "0000" + pack
+	req, _ := http.NewRequestWithContext(context.Background(), "POST", gitE2EURL+"/git-receive-pack", strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+PlaceholderFor("forge", principal))
+	req.Header.Set("Content-Type", "application/x-git-receive-pack-request")
+	resp, err := e.rig.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("raw push: %d %q", resp.StatusCode, b)
+	}
+	return string(b)
 }

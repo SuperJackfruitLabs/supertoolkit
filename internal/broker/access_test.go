@@ -118,15 +118,22 @@ func newAccessRig(t *testing.T, preset string, withAccess bool) *accessRig {
 // newAccessRigGit is newAccessRig with `git: true` on the governed forge when git is set.
 func newAccessRigGit(t *testing.T, preset string, withAccess, git bool) *accessRig {
 	t.Helper()
+	keys := ""
+	if git {
+		keys = "    git: true\n"
+	}
+	return newAccessRigWith(t, preset, withAccess, keys)
+}
+
+// newAccessRigWith is newAccessRig with keys (whole YAML lines) added to the governed forge.
+func newAccessRigWith(t *testing.T, preset string, withAccess bool, keys string) *accessRig {
+	t.Helper()
 	accounts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, accessGrants)
 	}))
 	t.Cleanup(accounts.Close)
-	pol := governedPolicy(accounts.URL, preset)
-	if git {
-		pol = strings.Replace(pol, "    system: forge\n", "    system: forge\n    git: true\n", 1)
-	}
+	pol := strings.Replace(governedPolicy(accounts.URL, preset), "    system: forge\n", "    system: forge\n"+keys, 1)
 	cfg := loadCfg(t, pol)
 
 	rig := &accessRig{}

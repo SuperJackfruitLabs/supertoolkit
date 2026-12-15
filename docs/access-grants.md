@@ -190,6 +190,24 @@ only from the repository's owners and admins. For an agent whose forge account i
    sent.
 7. One refused ref refuses the whole push: nothing is forwarded.
 
+**The bench ref set.** A service with `git_refs: bench` (beside `git: true`; any other value, or
+`git_refs` without `git: true`, fails to load) also carries SuperBench's bookkeeping refs, for any
+agent pushing through it. Two rules are decided before rules 1 and 5; every other ref is decided as
+above:
+
+- B1. `refs/heads/superbench/checkpoints/<id>`, where `<id>` is 32 lower-case hex digits, may be
+  created and updated, never deleted (`access:git-delete`). Rule 6 applies to it.
+- B2. `refs/tags/superbench/pins/<id>/<generation>/<member>`, where `<id>` and `<generation>` are
+  32 lower-case hex digits and `<member>` is `[a-z0-9][a-z0-9_-]{0,63}`, may only be created (old
+  all zeros, new not); an update or a delete is refused (`access:git-pin`, "a pin tag can only be
+  created"). A pin is not read from the forge.
+
+A ref of neither shape exactly (another tag, a pin missing its member, upper-case hex, a checkpoint
+id that is not 32 hex digits) is decided by rules 1–5, so it is refused as `access:git-tag` or
+`access:git-branch-name`. A create of a pin that already exists passes the broker and is refused by
+the forge, which accepts a create only for a ref that does not exist. Without `git_refs` the ref
+policy is exactly rules 1–7.
+
 The command list is refused before any ref is decided when the broker cannot read it: a malformed
 list, one with trailing bytes after an empty list (git's probe is a lone flush, which is forwarded),
 a signed push or no body at all is refused as `access:git-ref`; a list longer than 1 MiB or with
@@ -242,7 +260,8 @@ line.
 | `access:git-tag` | the push updates a tag |
 | `access:git-ref` | a ref outside `refs/heads/` or one git would refuse; or a command list the broker cannot read |
 | `access:git-branch-name` | a branch outside `<login>/**` and `card/**` |
-| `access:git-delete` | the push deletes a `card/**` branch |
+| `access:git-delete` | the push deletes a `card/**` branch, or a checkpoint branch under `git_refs: bench` |
+| `access:git-pin` | under `git_refs: bench`, the push updates or deletes a pin tag |
 | `access:git-protected` | the branch exists and the forge does not let this account push to it |
 | `access:git-forge-unreachable` | the forge could not say whether the branch is protected |
 | `access:git-commands-too-long` | the command list is over 1 MiB or updates more than 256 refs |

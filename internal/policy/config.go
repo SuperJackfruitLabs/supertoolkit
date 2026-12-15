@@ -109,6 +109,15 @@ func DropRulesForTest(s *Service) { s.ruleSet = nil }
 // agent's grants (`git: true`); only a governed forge service can.
 func (s *Service) Git() bool { return s.entry.Forge != nil && s.entry.Forge.Git }
 
+// GitRefs is the ref set a git push through the service is decided by (`git_refs`): "" for the
+// agent's own, catalog.GitRefsBench for the agent's plus SuperBench's bookkeeping refs.
+func (s *Service) GitRefs() string {
+	if !s.Git() {
+		return ""
+	}
+	return s.entry.Forge.GitRefs
+}
+
 // AllowGraphQL reports whether /graphql is reachable; false unless set.
 func (s *Service) AllowGraphQL() bool { return s.allowGraphQL }
 
@@ -298,6 +307,7 @@ type file struct {
 		Rules        []yaml.Node       `yaml:"rules"`
 		AllowGraphQL *bool             `yaml:"allow_graphql"`
 		Git          bool              `yaml:"git"`
+		GitRefs      string            `yaml:"git_refs"`
 		Labels       yaml.Node         `yaml:"labels"`
 	} `yaml:"services"`
 	Profiles  map[string]map[string][]string `yaml:"profiles"`
@@ -616,6 +626,9 @@ func Parse(path string, raw []byte) (*Config, error) {
 		if sf.Git && sf.System != SystemForge {
 			return nil, fmt.Errorf("%s: service %q: git: true needs system: forge: git is decided by the agent's grants, so only a governed forge service can carry it", path, name)
 		}
+		if sf.GitRefs != "" && !sf.Git {
+			return nil, fmt.Errorf("%s: service %q: git_refs needs git: true: it decides git pushes through the service", path, name)
+		}
 		var entry *catalog.Entry
 		switch sf.Kind {
 		case "":
@@ -629,7 +642,7 @@ func Parse(path string, raw []byte) (*Config, error) {
 			entry, err = catalog.NewForgeEntry(catalog.ForgeSpec{
 				Name: name, Provider: sf.Provider, Host: sf.Host, APIPrefix: sf.APIPrefix,
 				Auth: sf.Auth, Scheme: sf.Scheme, EnvVar: sf.EnvVar,
-				Repositories: sf.Repositories, Preset: sf.Preset, Governed: sf.System != "", Git: sf.Git,
+				Repositories: sf.Repositories, Preset: sf.Preset, Governed: sf.System != "", Git: sf.Git, GitRefs: sf.GitRefs,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", path, err)

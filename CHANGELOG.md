@@ -32,6 +32,13 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
   agent with `propose` can force-push or delete a shared card branch. Client recipe (`http.extraHeader` with the placeholder, `http.sslCAInfo`, the proxy):
   `README.md`; design and refusals: `docs/access-grants.md` and the docs site page "Access grants
   from accounts".
+- `git_refs: bench` on a governed forge service with `git: true` lets any agent pushing through it
+  also create and update SuperBench's checkpoint branch `superbench/checkpoints/<32 hex>` (never
+  delete it: `access:git-delete`) and create its pin tags
+  `superbench/pins/<32 hex>/<32 hex>/<member>`; updating or deleting a pin is refused with the new
+  rule id `access:git-pin`. Pins are decided by their shape and never read from the forge; the
+  checkpoint branch still needs the forge to let the account push to it. Any other value, or
+  `git_refs` without `git: true`, fails to load. Without it, a push is decided exactly as before.
 
 ## v0.0.12 — 2026-12-14
 

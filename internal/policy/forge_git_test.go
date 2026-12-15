@@ -48,3 +48,35 @@ func TestGitKeyOnAGovernedForge(t *testing.T) {
 		t.Fatal("Git() = true without git: true")
 	}
 }
+
+// git_refs: bench widens the ref policy of a git-carrying service only, so it needs git: true, and
+// a value the broker does not know fails to load rather than falling back.
+func TestGitRefsNeedsGit(t *testing.T) {
+	for name, extra := range map[string]string{
+		"without git":   "    git_refs: bench\n",
+		"git false":     "    git: false\n    git_refs: bench\n",
+		"unknown value": "    git: true\n    git_refs: everything\n",
+		"wrong case":    "    git: true\n    git_refs: Bench\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Load(write(t, accessBlock+governedForge+extra))
+			if err == nil || !strings.Contains(err.Error(), "git_refs") {
+				t.Fatalf("Load = %v, want an error naming git_refs", err)
+			}
+		})
+	}
+	cfg, err := Load(write(t, accessBlock+governedForge+"    git: true\n    git_refs: bench\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if svc, _ := cfg.Service("forge"); svc.GitRefs() != "bench" {
+		t.Fatalf("GitRefs() = %q, want bench", svc.GitRefs())
+	}
+	cfg, err = Load(write(t, accessBlock+governedForge+"    git: true\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if svc, _ := cfg.Service("forge"); svc.GitRefs() != "" {
+		t.Fatalf("GitRefs() = %q without git_refs, want empty", svc.GitRefs())
+	}
+}

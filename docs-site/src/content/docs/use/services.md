@@ -219,6 +219,11 @@ services:
   push as `propose` and ref by ref, and a push needs preset `pull-requests` or
   `maintain` (`builtin:git-push-preset` otherwise). See
   [Git over HTTPS](/use/access-grants/#git-over-https).
+- `git_refs: bench` (only with `git: true`) lets a push through the service
+  also create and update SuperBench's `superbench/checkpoints/<id>` branch and
+  create its `superbench/pins/…` tags (`access:git-pin` refuses changing one).
+  Leave it out and a push may touch only what an agent may. See
+  [What a push may touch](/use/access-grants/#what-a-push-may-touch).
 - At most one service may be governed by each system, and no service can be
   named `access`: that name holds the accounts credential, stored with
   `stk connect access` (see [Connect](/connect/)).

@@ -21,7 +21,13 @@ type ForgeSpec struct {
 	Governed bool
 	// Git carries git smart HTTP outside APIPrefix, decided by grants; it needs Governed.
 	Git bool
+	// GitRefs names the ref set a push is decided by: "" (the agent's) or GitRefsBench. It needs Git.
+	GitRefs string
 }
+
+// GitRefsBench is the ref set that adds SuperBench's checkpoint branch and pin tags to the
+// agent's (`git_refs: bench`).
+const GitRefsBench = "bench"
 
 // ForgeInfo is what a forge entry knows beyond an ordinary service.
 type ForgeInfo struct {
@@ -42,6 +48,8 @@ type ForgeInfo struct {
 	// Git is set when the service carries git smart HTTP outside APIPrefix (`git: true`), decided
 	// by the agent's grants. Only a governed service has it.
 	Git bool
+	// GitRefs is the ref set a push is decided by (`git_refs`): "" or GitRefsBench, only with Git.
+	GitRefs string
 }
 
 type providerDefaults struct {
@@ -116,6 +124,12 @@ func NewForgeEntry(s ForgeSpec) (*Entry, error) {
 	if s.Git && !s.Governed {
 		return nil, fmt.Errorf("forge %q: git needs a service governed by grants (system: forge): its grants decide every git request", s.Name)
 	}
+	if s.GitRefs != "" && s.GitRefs != GitRefsBench {
+		return nil, fmt.Errorf("forge %q: unknown git_refs %q: want bench, or leave it out", s.Name, s.GitRefs)
+	}
+	if s.GitRefs != "" && !s.Git {
+		return nil, fmt.Errorf("forge %q: git_refs needs git: true: it decides git pushes", s.Name)
+	}
 	if len(s.Repositories) == 0 && !s.Governed {
 		return nil, fmt.Errorf("forge %q: repositories is required: a forge grant names the repositories it covers", s.Name)
 	}
@@ -177,7 +191,7 @@ func NewForgeEntry(s ForgeSpec) (*Entry, error) {
 			IdentityPath: def.identityPath,
 			Repositories: append([]string(nil), s.Repositories...),
 			APIBase:      apiBase, Owner: owner, RepositoryNames: names,
-			Git: s.Git,
+			Git: s.Git, GitRefs: s.GitRefs,
 		},
 	}, nil
 }
