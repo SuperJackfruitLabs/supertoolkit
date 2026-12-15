@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/SuperJackfruitLabs/supertoolkit/internal/broker"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/credential"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/policy"
 )
@@ -77,9 +76,9 @@ services:
 }
 
 // With no shared credential stored, an agent with no slot of its own on a governed service has
-// none: the source says so with broker.ErrNoCredential, which the broker refuses as
-// access:no-credential. An agent with a slot still gets it; an ungoverned service's missing
-// credential is an ordinary error.
+// none: the source says so with credential.ErrNoCredential, which the broker refuses as
+// access:no-credential, and so does the shared slot itself. An agent with a slot still gets it; an
+// ungoverned service's missing credential is an ordinary error.
 func TestSecretSourceNoSharedCredential(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "supertoolkit.yaml")
@@ -120,13 +119,13 @@ services:
 	if got, err := src("forge", agentA); err != nil || got != "own-a" {
 		t.Fatalf("src(forge, A) = %q, %v; want own-a", got, err)
 	}
-	if _, err := src("forge", agentB); !errors.Is(err, broker.ErrNoCredential) {
-		t.Fatalf("src(forge, B) error = %v, want broker.ErrNoCredential", err)
+	if _, err := src("forge", agentB); !errors.Is(err, credential.ErrNoCredential) {
+		t.Fatalf("src(forge, B) error = %v, want credential.ErrNoCredential", err)
 	}
-	if _, err := src("forge", ""); err == nil || errors.Is(err, broker.ErrNoCredential) {
-		t.Fatalf("src(forge, \"\") error = %v, want an ordinary missing-credential error", err)
+	if _, err := src("forge", ""); !errors.Is(err, credential.ErrNoCredential) {
+		t.Fatalf("src(forge, \"\") error = %v, want credential.ErrNoCredential", err)
 	}
-	if _, err := src("plain", agentA); err == nil || errors.Is(err, broker.ErrNoCredential) {
+	if _, err := src("plain", agentA); err == nil || errors.Is(err, credential.ErrNoCredential) {
 		t.Fatalf("src(plain, A) error = %v, want an ordinary missing-credential error", err)
 	}
 }

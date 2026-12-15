@@ -1,7 +1,6 @@
 package broker
 
 import (
-	"errors"
 	"net/http"
 
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/access"
@@ -32,14 +31,9 @@ const (
 	RuleAccessNoVerb        = "access:no-verb"
 	RuleAccessSudo          = "access:sudo"
 	// RuleAccessNoCredential refuses an allowed request by an agent with no credential of its own
-	// on a service with no shared one (ErrNoCredential): nothing can be sent for it.
+	// on a service with no shared one (credential.ErrNoCredential): nothing can be sent for it.
 	RuleAccessNoCredential = "access:no-credential"
 )
-
-// ErrNoCredential is what a SecretSource answers, wrapped, when an agent of a service governed by
-// grants has no credential of its own and the service has no shared one. The broker refuses such a
-// request as RuleAccessNoCredential instead of answering 502.
-var ErrNoCredential = errors.New("no credential is stored for this agent, and the service has no shared one")
 
 // noCredentialReason is the reason given with RuleAccessNoCredential.
 const noCredentialReason = "this agent has no credential of its own here and the service has no shared one"

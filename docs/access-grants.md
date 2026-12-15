@@ -52,19 +52,22 @@ git's `info/refs` discovery on a service without `git: true` ([Git over HTTPS](#
 An exact `owner/repo` grant always matches, case-insensitively. `owner/*` matches every repository
 of that owner except one the forge marks with the topic `agents-closed`; the broker reads that list
 from the forge's repository search with the service's shared credential, through the same upstream
-transport it forwards with. With no shared credential stored, it reads the list with the own
-credential of the first agent in `principals` (sorted by id) that has one. If the list cannot be read in full, every repository counts as closed
+transport it forwards with. A stored shared credential is the only one used: if it cannot be read,
+the list fails. With no shared credential stored, the broker reads the list once with each agent
+in `principals` that has a credential of its own and takes the union, so a repository closed to
+any of them is closed; if any of those credentials or reads fails, the whole list fails. If the list cannot be read in full, every repository counts as closed
 for that snapshot, so only exact grants pass: the reason is logged like a refresh failure, and
 `stk doctor` says `wildcard grants paused: closed-repo list unavailable (<reason>)`.
 
 **The credential that reads the list must be able to see every repository of each governed
 owner.** The search only returns what that credential can see, so a private repository marked
 `agents-closed` that it cannot see is missing from the list and is never closed: an `owner/*` grant
-then reaches it with another agent's own credential. When the list is read with an agent's own
-credential, that agent's account must see at least what every other served agent's can. With no
-shared credential and no agent's own stored, the list is never read and `owner/*` grants stay
-paused; `stk doctor` says so on the service's credential line, and with agents' own credentials
-only it names how many agents have one and whose reads the list.
+then reaches it with an agent's own credential. Read with each agent's own credential instead, the
+union holds every closed repository some served agent can see, and an agent cannot reach one it
+cannot see. With no shared credential and no agent's own stored, the list is never read and
+`owner/*` grants stay paused; `stk doctor` says so on the service's credential line. With agents'
+own credentials only, it says how many agents have one, and warns while any served agent has none:
+that agent is refused on every request as `access:no-credential`.
 
 ## The cache
 

@@ -226,7 +226,8 @@ func Refreshable(store *credential.Store, service string) bool {
 // principal is "" for the shared credential. For a service governed by grants
 // it names the agent: its own credential (credential.PrincipalSlot) when one is
 // stored, otherwise the shared one, and when neither is stored an error that
-// wraps broker.ErrNoCredential. Any other service has no per-agent credential
+// wraps credential.ErrNoCredential (as for the shared slot itself when it is
+// not stored). Any other service has no per-agent credential
 // and always gets the shared one.
 func SecretSource(cfg *policy.Config, store *credential.Store, acqs *Acquirers) func(service, principal string) (string, error) {
 	return func(service, principal string) (string, error) {
@@ -234,16 +235,18 @@ func SecretSource(cfg *policy.Config, store *credential.Store, acqs *Acquirers) 
 		if !ok {
 			return "", fmt.Errorf("unknown service %q", service)
 		}
-		if principal != "" && svc.System() != "" {
-			slot, err := credential.PrincipalSlot(service, principal)
-			if err != nil {
-				return "", err
-			}
-			if store.Has(slot) {
-				return store.Get(slot)
+		if svc.System() != "" {
+			if principal != "" {
+				slot, err := credential.PrincipalSlot(service, principal)
+				if err != nil {
+					return "", err
+				}
+				if store.Has(slot) {
+					return store.Get(slot)
+				}
 			}
 			if !store.Has(service) {
-				return "", fmt.Errorf("%s: %w", service, broker.ErrNoCredential)
+				return "", fmt.Errorf("%s: %w", service, credential.ErrNoCredential)
 			}
 		}
 		// A credential that carries a refresh token renews itself, whatever the

@@ -50,13 +50,15 @@ It is sealed in the store, read again at each refresh, and never printed.
 
 Store the governed service's shared credential too (`stk connect forge`), or
 give every agent its own (below). The shared credential reads the forge's list
-of repositories marked `agents-closed`; without one, the first agent in
-`principals` (by id) that has its own reads it instead. Whichever reads it
-**must be able to see every repository of each governed owner**: a private
-closed repository it cannot see is missing from the list and is never closed.
-With neither, the list is never read and every `owner/*` grant stays paused;
+of repositories marked `agents-closed` (if it is stored but cannot be read, the
+list fails), so **it must be able to see every repository of each governed
+owner**: a private closed repository it cannot see is missing from the list
+and is never closed. Without one, the list is read with each agent's own
+credential and the results are joined; one failing read fails the list. With
+neither, the list is never read and every `owner/*` grant stays paused;
 `stk doctor` says so. On a service with no shared credential, an agent with no
-credential of its own is refused as `access:no-credential`.
+credential of its own is refused as `access:no-credential`, and `stk doctor`
+warns while any listed agent has none.
 
 To give one agent its own credential on the governed service, instead of the
 shared one:

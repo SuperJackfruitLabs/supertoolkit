@@ -789,7 +789,7 @@ See docs/limitations.md.
 	// is injected, so the request goes upstream exactly as the client sent it.
 	if entry.Auth != catalog.AuthNone {
 		secret, err := readSecret()
-		if errors.Is(err, ErrNoCredential) {
+		if errors.Is(err, credential.ErrNoCredential) {
 			deny(RuleAccessNoCredential, noCredentialReason)
 			return
 		}

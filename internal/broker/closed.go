@@ -36,10 +36,14 @@ type closedPage struct {
 }
 
 // ForgeClosedRepos reads the repositories the forge marks with the agents-closed topic, keyed by
-// lowercased owner/name. It asks the forge's topic search in the service's own scheme with the
-// service's shared credential or, when none can be read, with the own credential of the first of
-// principals (by id) that has one, through upstream (the broker's client, never the proxy path),
-// refusing redirects and capping each body. With neither it is an error.
+// lowercased owner/name. It asks the forge's topic search in the service's own scheme, through
+// upstream (the broker's client, never the proxy path), refusing redirects and capping each body.
+//
+// It reads with the service's shared credential when one is stored, and with that alone: a stored
+// one that cannot be read is an error. With no shared credential stored (the source answers
+// credential.ErrNoCredential), it reads once with each of principals that has a credential of its
+// own and takes the union, so a repository closed to any of them is closed; a credential or a read
+// that fails fails the whole list. With no credential at all it is an error.
 //
 // A forge clamps the page size to its own maximum and its X-Total-Count is not trusted, so the
 // read stops only at an empty page. Past closedMaxPages it is an error, never a partial list.
@@ -48,14 +52,12 @@ type closedPage struct {
 // contain exactly agents-closed counts. Any failure is an error, which the access cache treats as
 // every repository closed.
 func ForgeClosedRepos(ctx context.Context, svc *policy.Service, src SecretSource, principals []string, upstream *http.Client) (map[string]bool, error) {
-	entry := svc.Entry()
-	secret := ""
-	if entry.Auth != catalog.AuthNone {
-		s, ok := closedCredential(svc.Name, src, principals)
-		if !ok {
-			return nil, fmt.Errorf("closed repositories: no credential for %s, shared or any served agent's", svc.Name)
+	creds := []string{""}
+	if svc.Entry().Auth != catalog.AuthNone {
+		var err error
+		if creds, err = closedCredentials(svc.Name, src, principals); err != nil {
+			return nil, fmt.Errorf("closed repositories: %w", err)
 		}
-		secret = s
 	}
 	client := &http.Client{Timeout: 30 * time.Second}
 	if upstream != nil {
@@ -64,32 +66,55 @@ func ForgeClosedRepos(ctx context.Context, svc *policy.Service, src SecretSource
 	}
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	closed := map[string]bool{}
+	for _, secret := range creds {
+		if err := closedList(ctx, client, svc, secret, closed); err != nil {
+			return nil, err
+		}
+	}
+	return closed, nil
+}
+
+// closedList reads every page of the list with one credential into closed.
+func closedList(ctx context.Context, client *http.Client, svc *policy.Service, secret string, closed map[string]bool) error {
 	for page := 1; page <= closedMaxPages; page++ {
 		n, err := closedRequest(ctx, client, svc, secret, page, closed)
 		if err != nil {
-			return nil, fmt.Errorf("closed repositories: page %d: %w", page, err)
+			return fmt.Errorf("closed repositories: page %d: %w", page, err)
 		}
 		if n == 0 {
-			return closed, nil
+			return nil
 		}
 	}
-	return nil, fmt.Errorf("closed repositories: more than %d pages", closedMaxPages)
+	return fmt.Errorf("closed repositories: more than %d pages", closedMaxPages)
 }
 
-// closedCredential is the credential the closed list is read with: the shared one, else the own
-// credential of the first principal by id that has one.
-func closedCredential(service string, src SecretSource, principals []string) (string, bool) {
-	if s, err := src(service, ""); err == nil {
-		return s, true
+// closedCredentials are the credentials the closed list is read with: the shared one when it is
+// stored, otherwise every principal's own, by id. Every credential is read before the forge is asked.
+func closedCredentials(service string, src SecretSource, principals []string) ([]string, error) {
+	s, err := src(service, "")
+	if err == nil {
+		return []string{s}, nil
+	}
+	if !errors.Is(err, credential.ErrNoCredential) {
+		return nil, fmt.Errorf("the shared credential for %s could not be read", service)
 	}
 	sorted := append([]string(nil), principals...)
 	sort.Strings(sorted)
+	var out []string
 	for _, p := range sorted {
-		if s, err := src(service, p); err == nil {
-			return s, true
+		s, err := src(service, p)
+		switch {
+		case err == nil:
+			out = append(out, s)
+		case errors.Is(err, credential.ErrNoCredential):
+		default:
+			return nil, fmt.Errorf("the credential of %s for %s could not be read", p, service)
 		}
 	}
-	return "", false
+	if len(out) == 0 {
+		return nil, fmt.Errorf("no credential for %s, shared or any served agent's", service)
+	}
+	return out, nil
 }
 
 // closedRequest reads one page into closed and returns how many repositories it listed.

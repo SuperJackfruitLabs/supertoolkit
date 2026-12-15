@@ -181,6 +181,8 @@ func decideBenchRef(u RefUpdate) (d RefDecision, bench bool) {
 			return RefDecision{Ref: u.Ref, Allow: true}, true
 		}
 	}
+	// A superbench/... ref of neither shape falls to the agent's rules, rule 3 included: no forge
+	// login may be "superbench" under the workspace's rules, so none owns that namespace.
 	return RefDecision{}, false
 }
 
@@ -372,7 +374,7 @@ func (b *Broker) checkPush(w http.ResponseWriter, r *http.Request, rec *Record, 
 	if credErr == nil && ok && len(refs) > 0 && svc.Entry().Auth != catalog.AuthNone {
 		_, credErr = secret()
 	}
-	if errors.Is(credErr, ErrNoCredential) {
+	if errors.Is(credErr, credential.ErrNoCredential) {
 		for i := range refs {
 			refs[i] = RefDecision{Ref: refs[i].Ref, Rule: RuleAccessNoCredential, Reason: noCredentialReason}
 		}

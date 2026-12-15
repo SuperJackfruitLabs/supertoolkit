@@ -5,6 +5,7 @@ import (
 	"crypto/cipher"
 	"crypto/rand"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -74,6 +75,12 @@ func OpenStore(dir, passphrase string) (*Store, error) {
 func deriveKey(passphrase string, salt []byte) []byte {
 	return argon2.IDKey([]byte(passphrase), salt, argonTime, argonMemory, argonThreads, keyLen)
 }
+
+// ErrNoCredential is what a secret source answers, wrapped, for a service governed by grants when
+// the credential asked for is not stored and neither is the service's shared one: an agent with no
+// slot of its own, or the shared slot itself. The broker refuses an agent's request with it as
+// access:no-credential instead of answering 502.
+var ErrNoCredential = errors.New("no credential is stored: neither this agent's own nor the service's shared one")
 
 // principalID is an accounts principal id: prn_ and 20 lowercase hex digits.
 var principalID = regexp.MustCompile(`^prn_[0-9a-f]{20}$`)

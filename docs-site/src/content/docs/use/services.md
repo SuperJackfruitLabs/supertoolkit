@@ -264,8 +264,8 @@ the grants' decision (`access_rule`) beside the local rule.
 
 An `owner/*` grant leaves out every repository the forge marks with the topic
 `agents-closed`, read from the forge's repository search with the shared
-credential (without one, with the first agent's own, by id); only a grant
-naming the repository exactly reaches it. That credential must be able to see
+credential (without one, with each agent's own, joined); only a grant naming
+the repository exactly reaches it. The shared credential must be able to see
 every repository of each governed owner, or a private closed repository it
 cannot see is never closed.
 
