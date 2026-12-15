@@ -32,6 +32,10 @@ text view). For an allowed request its rule stays the local rule that allowed
 it; for a refusal by the grants its rule is the `access:` rule that refused it.
 A git push on such a service also carries `refs`, each ref of the push with its
 decision (`<ref> allow` or `<ref> <rule id>`, a `refs:` line in the text view).
+A git request that sent no credential is answered with a `401` challenge and
+recorded as a denial (`access:no-principal`). The branch reads the broker makes
+to decide a push are not recorded as rows of their own; the push's row carries
+their outcome in `refs`.
 Rows for any other service carry none of these keys.
 
 ## No credential is ever recorded

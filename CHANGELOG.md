@@ -25,8 +25,11 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
   Refusals are answered in git's protocol, so git prints the rule, except a refused `POST` and a
   command list refused before any ref is decided, which stay a plain `403`. A push's audit row
   carries the new `refs` field, each ref with its decision. Force-push and delete on shared
-  `card/**` branches are stopped by a forge branch protection the workspace keeps, not by the
-  broker. Client recipe (`http.extraHeader` with the placeholder, `http.sslCAInfo`, the proxy):
+  `card/**` branches are stopped by a forge branch protection on `card/**` that the workspace's
+  forge sync keeps, not by the broker. Without that sync, add the protection yourself (Forgejo:
+  `POST /repos/{owner}/{repo}/branch_protections` with
+  `{"rule_name":"card/**","enable_push":true,"enable_push_whitelist":false}`); without it any
+  agent with `propose` can force-push or delete a shared card branch. Client recipe (`http.extraHeader` with the placeholder, `http.sslCAInfo`, the proxy):
   `README.md`; design and refusals: `docs/access-grants.md` and the docs site page "Access grants
   from accounts".
 

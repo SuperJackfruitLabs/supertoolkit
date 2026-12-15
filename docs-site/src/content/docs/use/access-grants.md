@@ -121,8 +121,8 @@ Grants older than `max_age` still allow `read` and refuse everything else.
 ## Refusals
 
 A refusal is a `403` with a plain-text body naming the rule, and nothing is
-sent to the provider (a git request is answered in git's protocol instead; see
-[What git shows](#what-git-shows)):
+sent to the provider (most git refusals are answered in git's protocol instead;
+see [What git shows](#what-git-shows)):
 
 ```
 supertoolkit denied this request: rule access:no-grant (no grant gives propose on this repository). Nothing was sent.
@@ -219,19 +219,27 @@ own credential as the password.
 
 The broker reads a push's command list before anything reaches the forge
 (a fetch's body is never read) and decides every ref, for an agent whose
-forge account is `<login>`:
+forge account is `<login>`. What follows the command list is forwarded unread:
+the pack, and any push options (`git push -o`), which the forge accepts only
+from the repository's owners and admins.
 
 1. Tags are refused (`access:git-tag`).
 2. Anything outside `refs/heads/`, or a name git would not accept, is refused
    (`access:git-ref`).
 3. `<login>/**` branches may be created, updated, force-pushed and deleted.
+   An agent with no usable account has none: no account, `stk` or `card`, or
+   one containing `/`, `:`, a space, an ASCII control character or DEL, or any
+   Unicode control, format or space character.
 4. `card/**` branches may be created and updated, not deleted
    (`access:git-delete`).
 5. Any other branch is refused (`access:git-branch-name`), with the reason
    `push to <login>/… or card/…`.
 6. A branch allowed above that already exists needs the forge to let the
-   agent's account push to it (`access:git-protected`); if the forge cannot
-   say, the push is refused (`access:git-forge-unreachable`).
+   agent's account push to it (`access:git-protected`). If the forge cannot
+   say (an error, or no answer within 30 seconds for one read or 60 for all of
+   a push's reads), the push is refused (`access:git-forge-unreachable`). A
+   credential that cannot be read for these reads gets `502 no credential`,
+   as any request would.
 7. One refused ref refuses the whole push. Nothing is forwarded.
 
 A push may update at most 256 refs and its command list may be at most
@@ -239,20 +247,35 @@ A push may update at most 256 refs and its command list may be at most
 is refused as `access:git-ref`, and a content-encoded push body as
 `access:git-encoding`.
 
-The broker does not tell a force-push from a fast-forward. A force-push or a
-delete on a shared `card/**` branch is stopped by a forge branch protection on
-`card/**`, which the workspace's forge sync keeps on each repository.
+The broker does not tell a force-push from a fast-forward. A force-push on a
+shared `card/**` branch, and a delete made by any route other than this
+broker, is stopped by a forge branch protection on `card/**`, which the
+workspace's forge sync keeps on each repository.
+
+**Without the workspace's forge sync, add that protection yourself** on each
+governed repository; without it, any agent holding `propose` can force-push or
+delete a shared `card/**` branch. On Forgejo or Gitea:
+
+```
+POST /api/v1/repos/{owner}/{repo}/branch_protections
+{"rule_name":"card/**","enable_push":true,"enable_push_whitelist":false}
+```
+
+Everyone with write access may still push there; nobody may force-push or
+delete.
 
 ### What git shows
 
-Refusals come back in git's own protocol, so the rule is in git's output: a
+Most refusals come back in git's own protocol, so the rule is in git's output: a
 refused clone, fetch or push discovery prints `remote error: <rule>: <reason>`,
 and a push refused ref by ref prints each ref as rejected with its rule. Two
 kinds stay a plain `403`, which git reports only as an HTTP error: a refused
 `POST` (the local rules or the grants refused it after discovery passed) and a
 command list refused before any ref is decided (`access:git-ref`,
-`access:git-commands-too-long`, `access:git-encoding`). `stk audit` names the
-rule every time, and a push's row lists each ref with its decision (`refs`).
+`access:git-commands-too-long`, `access:git-encoding`). A refused push over
+64 MiB shows a transport error instead: the broker reads at most 64 MiB of a
+refused push before it answers. `stk audit` names the rule every time, and a
+push's row lists each ref with its decision (`refs`).
 
 ## Change it while it runs
 

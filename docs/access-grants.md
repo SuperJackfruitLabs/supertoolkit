@@ -147,8 +147,9 @@ discovery and its `POST`) is `propose`: a push lands on a branch, never on `main
 
 **The local rules.** A git request is not matched against path rules, which cover the API: it
 passes the local policy under `builtin:git`, the rule the audit row records, and the grants decide
-it. Two refusals still come first: a method-override header (`builtin:method-override`), and a
-push on a service whose preset cannot write (`builtin:git-push-preset`: a push needs preset
+it. Three refusals still come first: a service with no rule set (`builtin:no-rule-set`, which a
+loaded policy never produces), a method-override header (`builtin:method-override`), and a push on
+a service whose preset cannot write (`builtin:git-push-preset`: a push needs preset
 `pull-requests` or `maintain`; `read`, `issues` and `none` refuse it), because grants never widen
 the preset.
 
@@ -165,15 +166,17 @@ authenticates by the token. The audit row records `authorization: basic (git)`.
 ### The ref policy
 
 A fetch's body is never read. A push's command list (the pkt-lines up to the first flush, at most
-1 MiB) is read before anything is forwarded, and every ref is decided. For an agent whose forge
-account is `<login>`:
+1 MiB) is read before anything is forwarded, and every ref is decided. What follows the flush is
+forwarded unread: the pack, and any push options (`git push -o`), which the forge itself accepts
+only from the repository's owners and admins. For an agent whose forge account is `<login>`:
 
 1. `refs/tags/**` is refused (`access:git-tag`).
 2. Anything else outside `refs/heads/`, or a name git itself would not accept, is refused
    (`access:git-ref`).
 3. `refs/heads/<login>/**` may be created, updated, force-pushed and deleted. The login matches
-   with ASCII case folding only. An agent with no usable account (none, `stk`, `card`, or one with
-   `/`, a space or a control character) has no own namespace.
+   with ASCII case folding only. An agent with no usable account has no own namespace: none at
+   all, `stk` or `card` (in any case), or one containing `/`, `:`, a space, an ASCII control
+   character or DEL, or any Unicode control, format or space character.
 4. `refs/heads/card/**` may be created and updated, never deleted (`access:git-delete`).
 5. Any other branch is refused (`access:git-branch-name`); the reason says where the agent may
    push (`push to <login>/… or card/…`).
@@ -181,7 +184,10 @@ account is `<login>`:
    branches/<name>`, with the agent's own Basic credential). A branch that exists needs the forge's
    `user_can_push` for that account (`access:git-protected`); `404` is a new branch; any other
    answer refuses (`access:git-forge-unreachable`). The forge is asked only when rules 1–5 refused
-   no ref.
+   no ref. Each read may take 30 seconds and all of one push's reads together 60; a read the
+   deadline cuts off refuses as `access:git-forge-unreachable`. A credential that cannot be read
+   for these reads is answered as for any request: `502`, `no credential for <service>`, nothing
+   sent.
 7. One refused ref refuses the whole push: nothing is forwarded.
 
 The command list is refused before any ref is decided when the broker cannot read it: a malformed
@@ -192,10 +198,21 @@ and a push body with any `Content-Encoding` as `access:git-encoding` (git does n
 receive-pack bodies, and the broker cannot read an encoded list).
 
 **Shared card branches.** The broker cannot tell a force-push from a fast-forward without the
-objects, so it does not try: a force-push on a shared `card/**` branch, and a delete that does not
-come through the broker, is stopped by a forge branch protection on `card/**`, which the
-workspace's forge sync keeps on each repository. The broker's part is rule 6: it refuses a push to a branch the forge protects
-from that account.
+objects, so it does not try. A force-push on a shared `card/**` branch, and a delete made by any
+route other than this broker, is stopped by a forge branch protection on `card/**`, which the
+workspace's forge sync keeps on each repository. The broker's part is rule 6: it refuses a push to
+a branch the forge protects from that account.
+
+**Without the workspace's forge sync, add that protection yourself** on each governed repository.
+Without it, any agent holding `propose` on the repository can force-push a shared `card/**`
+branch, and delete one by any route other than this broker. On Forgejo or Gitea:
+
+```
+POST /api/v1/repos/{owner}/{repo}/branch_protections
+{"rule_name":"card/**","enable_push":true,"enable_push_whitelist":false}
+```
+
+Everyone with write access may still push to `card/**`; nobody may force-push or delete there.
 
 ### How a refusal reaches git
 
@@ -210,7 +227,9 @@ Refusals are answered in git's own protocol, so the agent sees the rule in git's
 
 The rest are a plain `403`, which git shows only as an HTTP error: a `POST` the local rules or the
 grants refuse, and a command list the broker cannot read (`access:git-ref` for a malformed one,
-`access:git-commands-too-long`, `access:git-encoding`). The audit row names the rule in every case.
+`access:git-commands-too-long`, `access:git-encoding`). A refused push whose body is over 64 MiB
+shows a transport error instead of the rule: the broker reads and discards at most 64 MiB of a
+refused push before it answers. The audit row names the rule in every case.
 
 A push decided ref by ref records `refs` in its audit row: each ref as `<ref> allow` or
 `<ref> <rule id>`, and `rule` is the first refused ref's id. `stk audit` shows them on a `refs:`
