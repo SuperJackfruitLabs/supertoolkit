@@ -840,6 +840,10 @@ const GraphQLRuleID = "builtin:graphql"
 // decide evaluates r against set. Any failure is a deny. When the body is read
 // for evaluation, r.Body is replaced so that forwarding sends the same bytes.
 func (b *Broker) decide(r *http.Request, set *rules.Set, svc *policy.Service) (id, reason string, ok bool) {
+	// No rule set is never read as no restriction, for git as for the API.
+	if set == nil {
+		return rules.IDNoRuleSet, rules.ReasonNoRuleSet, false
+	}
 	escaped := r.URL.EscapedPath()
 	full, err := rules.NormalizePath(escaped)
 	if err != nil {

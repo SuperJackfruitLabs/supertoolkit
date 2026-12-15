@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/access"
+	"github.com/SuperJackfruitLabs/supertoolkit/internal/policy"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/rules"
 )
 
@@ -761,4 +762,14 @@ func TestGitPathsSkipLocalRules(t *testing.T) {
 	st, body := r.sendWith(t, "GET", "forge.example.test", "/acme/web.git/info/refs?service=git-upload-pack",
 		PlaceholderFor("forge", prnOwn), map[string]string{"X-HTTP-Method-Override": "DELETE"})
 	r.refused(t, st, body, rules.IDMethodOverride)
+}
+
+// A forge service with no rule set is refused before git is considered: git: true never turns a
+// missing rule set into no restriction.
+func TestGitOnAForgeWithoutARuleSetIsRefused(t *testing.T) {
+	r := newAccessRigGit(t, "pull-requests", true, true)
+	svc, _ := r.broker.Config().Service("forge")
+	policy.DropRulesForTest(svc)
+	st, body := r.send(t, "GET", "forge.example.test", "/acme/web.git/info/refs?service=git-upload-pack", PlaceholderFor("forge", prnOwn))
+	r.refused(t, st, body, rules.IDNoRuleSet)
 }
