@@ -381,8 +381,9 @@ and body: a request for another agent's id is accounts' `404`. A placeholder
 that names no agent is refused as `access:no-principal`, one for an agent not
 in `principals` as `access:unknown-principal`, before anything reaches
 accounts. Any other path or method on `stk.invalid` is a `404`. When a read
-finds the request `approved`, the broker reloads the grants at once rather than
-at the next `refresh`.
+finds the request `approved` and its grant is not loaded yet, the broker
+reloads the grants then rather than at the next `refresh`, at most once per
+10 seconds; within that, the regular `refresh` picks it up.
 
 Without an `access:` block, `stk.invalid` is any other host outside policy, as
 before.

@@ -82,6 +82,8 @@ func (a *requestsAccounts) calls() ([]map[string]any, []string, int) {
 }
 
 type requestsRig struct {
+	clockMu  sync.Mutex
+	now      time.Time
 	broker   *Broker
 	client   *http.Client
 	accounts *requestsAccounts
@@ -93,7 +95,7 @@ type requestsRig struct {
 // block and the governed service, leaving the plain forge only.
 func newRequestsRig(t *testing.T, requests, block bool) *requestsRig {
 	t.Helper()
-	rig := &requestsRig{accounts: &requestsAccounts{ownStatus: "pending"}}
+	rig := &requestsRig{accounts: &requestsAccounts{ownStatus: "pending"}, now: time.Unix(1_000_000, 0)}
 	srv := httptest.NewServer(http.HandlerFunc(rig.accounts.handler))
 	t.Cleanup(srv.Close)
 	policyText := governedPolicy(srv.URL, "maintain")
@@ -120,7 +122,7 @@ func newRequestsRig(t *testing.T, requests, block bool) *requestsRig {
 		live := access.NewLive()
 		a := cfg.Access()
 		if err := live.Replace(context.Background(), access.Options{BaseURL: a.Accounts, Principals: a.Principals,
-			Refresh: time.Hour, Credential: func() (string, error) { return requestCrd, nil }}, true); err != nil {
+			Refresh: time.Hour, Now: rig.clock, Credential: func() (string, error) { return requestCrd, nil }}, true); err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(live.Stop)
@@ -142,6 +144,18 @@ func newRequestsRig(t *testing.T, requests, block bool) *requestsRig {
 		Proxy: http.ProxyURL(pu), TLSClientConfig: &tls.Config{RootCAs: ca.Pool(), MinVersion: tls.VersionTLS12},
 	}}
 	return rig
+}
+
+func (r *requestsRig) clock() time.Time {
+	r.clockMu.Lock()
+	defer r.clockMu.Unlock()
+	return r.now
+}
+
+func (r *requestsRig) advance(d time.Duration) {
+	r.clockMu.Lock()
+	defer r.clockMu.Unlock()
+	r.now = r.now.Add(d)
 }
 
 func (r *requestsRig) do(t *testing.T, method, path, placeholder, body string) (int, http.Header, string) {
@@ -269,9 +283,13 @@ func TestAccessRequestApprovedReadRefreshesGrantsOnce(t *testing.T) {
 	r.accounts.mu.Lock()
 	r.accounts.ownStatus = "approved"
 	r.accounts.mu.Unlock()
-	st, _, _ = r.do(t, "GET", "/v1/access/requests/"+acrOwn, PlaceholderFor("forge", prnOwn), "")
-	if st != 200 {
-		t.Fatal(st)
+	r.advance(access.ApprovalFloor + time.Second)
+	// Many reads of the approval within the floor: one extra load between them.
+	for i := 0; i < 5; i++ {
+		st, _, _ = r.do(t, "GET", "/v1/access/requests/"+acrOwn, PlaceholderFor("forge", prnOwn), "")
+		if st != 200 {
+			t.Fatal(st)
+		}
 	}
 	deadline := time.Now().Add(3 * time.Second)
 	for r.accounts.grants.Load() != before+1 {
@@ -283,6 +301,21 @@ func TestAccessRequestApprovedReadRefreshesGrantsOnce(t *testing.T) {
 	time.Sleep(150 * time.Millisecond)
 	if n := r.accounts.grants.Load(); n != before+1 {
 		t.Fatalf("grants loads = %d, want exactly one extra", n)
+	}
+}
+
+func TestAccessRequestApprovedReadInsideTheFloorLoadsNothing(t *testing.T) {
+	r := newRequestsRig(t, true, true)
+	r.accounts.mu.Lock()
+	r.accounts.ownStatus = "approved"
+	r.accounts.mu.Unlock()
+	before := r.accounts.grants.Load()
+	if st, _, _ := r.do(t, "GET", "/v1/access/requests/"+acrOwn, PlaceholderFor("forge", prnOwn), ""); st != 200 {
+		t.Fatal(st)
+	}
+	time.Sleep(150 * time.Millisecond)
+	if n := r.accounts.grants.Load(); n != before {
+		t.Fatalf("an approval read right after a load loaded grants again (%d → %d)", before, n)
 	}
 }
 

@@ -207,3 +207,80 @@ func waitFor(t *testing.T, ok func() bool) {
 		time.Sleep(5 * time.Millisecond)
 	}
 }
+
+// approvalRig is a Live over a grants server that counts loads, on a clock the test moves. prnA
+// holds the individual grant g-held.
+func approvalRig(t *testing.T) (*Live, *clock, *atomic.Int64) {
+	t.Helper()
+	var loads atomic.Int64
+	held := `{"system":"forge","resource":"acme/web","verbs":["read"],"expiresAt":"2030-01-01T00:00:00Z","source":"grant:g-held"}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		loads.Add(1)
+		_, _ = w.Write([]byte(grantsBody(3, held)))
+	}))
+	t.Cleanup(srv.Close)
+	clk := &clock{t: time.Unix(1_000_000, 0)}
+	l := NewLive()
+	t.Cleanup(l.Stop)
+	if err := l.Replace(context.Background(), Options{BaseURL: srv.URL, Principals: []string{prnA}, Refresh: time.Hour,
+		Now: clk.now, Credential: func() (string, error) { return fakeSv, nil }}, true); err != nil {
+		t.Fatal(err)
+	}
+	return l, clk, &loads
+}
+
+func TestApplyApprovalWaitsOutTheFloor(t *testing.T) {
+	l, clk, loads := approvalRig(t)
+	clk.add(ApprovalFloor - time.Second)
+	if l.ApplyApproval(prnA, "g-new") {
+		t.Fatal("an approval asked for a load inside the floor after the last load")
+	}
+	clk.add(2 * time.Second)
+	if !l.ApplyApproval(prnA, "g-new") {
+		t.Fatal("an approval past the floor did not ask for a load")
+	}
+	waitFor(t, func() bool { return loads.Load() == 2 })
+}
+
+func TestManyApprovalsWithinTheFloorCauseAtMostOneLoad(t *testing.T) {
+	l, clk, loads := approvalRig(t)
+	clk.add(ApprovalFloor + time.Second)
+	var wg sync.WaitGroup
+	var asked atomic.Int64
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if l.ApplyApproval(prnA, "g-new") {
+				asked.Add(1)
+			}
+		}()
+	}
+	wg.Wait()
+	clk.add(ApprovalFloor - time.Second) // still within the floor of the first ask
+	for i := 0; i < 20; i++ {
+		if l.ApplyApproval(prnA, "g-new") {
+			asked.Add(1)
+		}
+	}
+	waitFor(t, func() bool { return loads.Load() >= 2 })
+	time.Sleep(100 * time.Millisecond)
+	if asked.Load() != 1 || loads.Load() != 2 {
+		t.Fatalf("%d asks and %d loads for 40 approvals within the floor, want 1 and 2", asked.Load(), loads.Load())
+	}
+}
+
+func TestApplyApprovalSkipsAGrantAlreadyHeld(t *testing.T) {
+	l, clk, loads := approvalRig(t)
+	clk.add(time.Hour)
+	if l.ApplyApproval(prnA, "g-held") {
+		t.Fatal("asked for a load for a grant the snapshot already holds")
+	}
+	time.Sleep(50 * time.Millisecond)
+	if loads.Load() != 1 {
+		t.Fatalf("%d loads", loads.Load())
+	}
+	if NewLive().ApplyApproval(prnA, "g-new") {
+		t.Fatal("a Live with no cache asked for a load")
+	}
+}

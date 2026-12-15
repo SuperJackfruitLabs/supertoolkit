@@ -40,8 +40,9 @@ const (
 type AccessRequester interface {
 	CreateRequest(ctx context.Context, principal string, body access.RequestBody) (access.Request, int, error)
 	GetRequest(ctx context.Context, principal, id string) (access.Request, int, error)
-	// RefreshSoon reloads the grants now, coalesced: an approval reaches the broker at once.
-	RefreshSoon()
+	// ApplyApproval follows an approved request: it reloads the grants now unless they already
+	// hold grantID, never more often than access.ApprovalFloor.
+	ApplyApproval(principal, grantID string) bool
 }
 
 var _ AccessRequester = (*access.Live)(nil)
@@ -134,7 +135,11 @@ func (b *Broker) accessRequest(w http.ResponseWriter, r *http.Request, proto str
 	rec.RequestID, rec.Status = answer.ID, fmt.Sprintf("%d %s", code, outcome(answer))
 	b.record(rec)
 	if answer.Status == access.StatusApproved {
-		b.requests.RefreshSoon()
+		grantID := ""
+		if answer.Grant != nil {
+			grantID = answer.Grant.ID
+		}
+		b.requests.ApplyApproval(principal, grantID)
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(code)

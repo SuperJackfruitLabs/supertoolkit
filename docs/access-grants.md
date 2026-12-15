@@ -309,9 +309,11 @@ as `access:unknown-principal`, and a node without `requests: true` as `access:re
 other path or method is a `404`. Accounts' answer comes back as it was sent, status and body; a
 transport failure or an answer that is not an access request for that agent is a `502`.
 
-When a read returns `approved`, the broker asks the grants refresher for a load now, beside its
-schedule; asks that arrive while one waits or runs coalesce into one more load. The forge's own
-teams follow on accounts' side, within the forge sync's interval.
+When a read returns `approved` and the grants in force do not yet hold the approval's grant
+(`grant:<id>`), the broker asks the grants refresher for a load now, beside its schedule. It asks
+at most once per 10 seconds, and not at all while the last load is younger than that: a burst of
+approved reads costs accounts at most one extra load, and the regular `refresh` picks up the
+rest. The forge's own teams follow on accounts' side, within the forge sync's interval.
 
 Each call writes one audit row: capability `(access request)`, the agent, `request_id` when accounts
 named one, and the outcome (`201 pending`, `404 not_found`, `403 denied: access:requests-off`).

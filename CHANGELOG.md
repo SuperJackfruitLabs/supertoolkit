@@ -54,7 +54,8 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
   naming no agent, an agent outside `principals:` or a node without `requests: true` is refused
   before anything reaches accounts (`access:no-principal`, `access:unknown-principal`,
   `access:requests-off`); accounts' answer is passed back as it came. A read that finds the
-  request approved reloads the grants at once. Each call is audited as `(access request)` with
+  request approved reloads the grants then, unless they already hold its grant, at most once per
+  10 seconds. Each call is audited as `(access request)` with
   the request id and outcome, never the reason. Without an `access:` block `stk.invalid` is
   unchanged.
 

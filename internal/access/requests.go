@@ -212,6 +212,52 @@ func (l *Live) RefreshSoon() {
 	}
 }
 
+// ApprovalFloor is the least time between two grant loads an approval asks for: a burst of
+// approved reads costs accounts at most one extra load, and the regular refresh covers the rest.
+const ApprovalFloor = 10 * time.Second
+
+// ApplyApproval follows an approved request whose grant is grantID ("" when accounts named none):
+// when principal's grants already hold it nothing happens; otherwise the installed cache is asked
+// to load now, unless the last load, or the last load an approval asked for, is younger than
+// ApprovalFloor. It reports whether a load was asked for.
+func (l *Live) ApplyApproval(principal, grantID string) bool {
+	c := l.cur.Load()
+	return c != nil && c.applyApproval(principal, grantID)
+}
+
+func (c *Cache) applyApproval(principal, grantID string) bool {
+	now := c.o.Now()
+	if l := c.cur.Load(); l != nil {
+		if grantID != "" && l.snap.holds(principal, "grant:"+grantID) {
+			return false
+		}
+		if now.Sub(l.at) < ApprovalFloor {
+			return false
+		}
+	}
+	for {
+		last := c.lastAsk.Load()
+		if last != 0 && now.Sub(time.Unix(0, last)) < ApprovalFloor {
+			return false
+		}
+		if c.lastAsk.CompareAndSwap(last, now.UnixNano()) {
+			break
+		}
+	}
+	c.RefreshSoon()
+	return true
+}
+
+// holds reports whether principal has a grant from source in this snapshot.
+func (s Snapshot) holds(principal, source string) bool {
+	for _, g := range s.Principals[principal].Grants {
+		if g.Source == source {
+			return true
+		}
+	}
+	return false
+}
+
 // RefreshSoon asks Run for a load now. At most one ask waits; Run makes one load at a time.
 func (c *Cache) RefreshSoon() {
 	select {

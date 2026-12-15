@@ -72,6 +72,8 @@ type Cache struct {
 	closedErr atomic.Pointer[string]
 	// soon carries RefreshSoon's ask to the refresher; one ask waits at most.
 	soon chan struct{}
+	// lastAsk is when ApplyApproval last asked for a load (UnixNano by o.Now), 0 before the first.
+	lastAsk atomic.Int64
 }
 
 // ClosedListError is a refresh whose grants loaded but whose agents-closed list could not be
