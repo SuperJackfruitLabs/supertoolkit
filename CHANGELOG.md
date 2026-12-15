@@ -7,6 +7,29 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
 
 ## Unreleased
 
+### Added
+
+- Git over HTTPS through a governed forge service. `git: true` on a service with `system: forge`
+  carries git's smart HTTP on the paths outside its `api_prefix` (any other service with it fails
+  to load), decided by the agent's grants: a fetch or clone is `read`, a push `propose`. A push
+  also needs preset `pull-requests` or `maintain` (`builtin:git-push-preset`); an allowed git
+  request is recorded under `builtin:git`. A git request with no credential gets a `401` Basic
+  challenge, and an allowed one goes to the forge as `Basic` with the agent's forge account (or
+  `stk`) and its own credential. The broker reads a push's command list and decides each ref before
+  anything is forwarded: the agent's `<login>/**` branches are free, `card/**` can be created and
+  updated but not deleted, tags, other refs and other branches are refused, an existing branch the
+  forge protects from that account is refused, and one refused ref refuses the push. A push may
+  update at most 256 refs. New rule ids: `access:git-tag`, `access:git-ref` (also a command list
+  the broker cannot read), `access:git-branch-name`, `access:git-delete`, `access:git-protected`,
+  `access:git-forge-unreachable`, `access:git-commands-too-long` and `access:git-encoding`.
+  Refusals are answered in git's protocol, so git prints the rule, except a refused `POST` and a
+  command list refused before any ref is decided, which stay a plain `403`. A push's audit row
+  carries the new `refs` field, each ref with its decision. Force-push and delete on shared
+  `card/**` branches are stopped by a forge branch protection the workspace keeps, not by the
+  broker. Client recipe (`http.extraHeader` with the placeholder, `http.sslCAInfo`, the proxy):
+  `README.md`; design and refusals: `docs/access-grants.md` and the docs site page "Access grants
+  from accounts".
+
 ## v0.0.12 — 2026-12-14
 
 ### Added

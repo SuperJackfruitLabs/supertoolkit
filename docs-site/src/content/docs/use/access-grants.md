@@ -121,7 +121,8 @@ Grants older than `max_age` still allow `read` and refuse everything else.
 ## Refusals
 
 A refusal is a `403` with a plain-text body naming the rule, and nothing is
-sent to the provider:
+sent to the provider (a git request is answered in git's protocol instead; see
+[What git shows](#what-git-shows)):
 
 ```
 supertoolkit denied this request: rule access:no-grant (no grant gives propose on this repository). Nothing was sent.
@@ -138,6 +139,14 @@ supertoolkit denied this request: rule access:no-grant (no grant gives propose o
 | `access:stale` | the grants are older than `max_age` and the request needs more than `read` |
 | `access:no-verb` | the request names no repository verb, such as a `DELETE` or a repository search |
 | `access:no-grant` | no unexpired grant gives the verb on that repository |
+| `access:git-tag` | a push updates a tag |
+| `access:git-ref` | a pushed ref outside `refs/heads/` or one git would refuse, or a push command list the broker cannot read |
+| `access:git-branch-name` | a pushed branch outside the agent's `<login>/**` and `card/**` |
+| `access:git-delete` | a push deletes a `card/**` branch |
+| `access:git-protected` | a pushed branch exists and the forge does not let the agent's account push to it |
+| `access:git-forge-unreachable` | the forge could not say whether a pushed branch is protected |
+| `access:git-commands-too-long` | a push's command list is over 1 MiB or updates more than 256 refs |
+| `access:git-encoding` | a push body is content-encoded |
 
 An allowed request records, as its access rule, `access:identity` (`GET /user`
 or `GET /version`) or `access:` followed by the source of the grant that allowed
@@ -154,6 +163,96 @@ refusal decided before the local rules (`access:sudo`, `access:no-principal`,
 `access:unknown-principal`, `access:not-configured`) fills only the rule, and
 an `access:sudo` row names no agent. They never show a credential, the
 accounts credential included.
+
+A git push decided ref by ref also carries `refs`: each ref with its
+decision, `<ref> allow` or `<ref> <rule id>` (a `refs:` line in the text
+view); its rule is the first refused ref's.
+
+## Git over HTTPS
+
+Add `git: true` to the governed service and it also carries git: clone,
+fetch and push go through the broker, decided by the same grants, with the
+agent's own forge credential injected.
+
+```yaml
+services:
+  forge:
+    kind: forge
+    provider: forgejo
+    host: forge.example.test
+    system: forge
+    git: true
+    preset: pull-requests   # a push needs pull-requests or maintain
+    env_var: FORGEJO_TOKEN
+```
+
+- `git: true` needs `system: forge`; any other service with it fails to load.
+- Git requests are the smart-HTTP paths **outside** `api_prefix`
+  (`<owner>/<repo>[.git]/info/refs?service=…`, `…/git-upload-pack`,
+  `…/git-receive-pack`). Anything under `api_prefix` stays an API request.
+- A fetch or clone is `read`; a push is `propose`.
+- A push also needs preset `pull-requests` or `maintain`; under `read`,
+  `issues` or `none` it is refused as `builtin:git-push-preset`. An allowed git
+  request is recorded under the local rule `builtin:git`.
+
+### Point git at the broker
+
+Under `stk run --principal`, git needs the placeholder as a header, the
+broker's CA and the proxy:
+
+```sh
+stk run --principal prn_0123456789abcdef0123 -- sh -c '
+  git -c http.extraHeader="Authorization: Bearer $FORGEJO_TOKEN" \
+      -c http.sslCAInfo="$SSL_CERT_FILE" \
+      -c http.proxy="$HTTPS_PROXY" \
+      clone https://forge.example.test/acme/widgets.git'
+```
+
+With a fixed proxy, take the same three values from `stk env --principal`.
+The placeholder can also be given as the password to git's credential helper:
+a git request with no credential at all is answered `401` with a `Basic`
+challenge, so git asks for one. Whatever git sends, the forge gets `Basic`
+with the agent's forge account as the user (`stk` when it has none) and its
+own credential as the password.
+
+### What a push may touch
+
+The broker reads a push's command list before anything reaches the forge
+(a fetch's body is never read) and decides every ref, for an agent whose
+forge account is `<login>`:
+
+1. Tags are refused (`access:git-tag`).
+2. Anything outside `refs/heads/`, or a name git would not accept, is refused
+   (`access:git-ref`).
+3. `<login>/**` branches may be created, updated, force-pushed and deleted.
+4. `card/**` branches may be created and updated, not deleted
+   (`access:git-delete`).
+5. Any other branch is refused (`access:git-branch-name`), with the reason
+   `push to <login>/… or card/…`.
+6. A branch allowed above that already exists needs the forge to let the
+   agent's account push to it (`access:git-protected`); if the forge cannot
+   say, the push is refused (`access:git-forge-unreachable`).
+7. One refused ref refuses the whole push. Nothing is forwarded.
+
+A push may update at most 256 refs and its command list may be at most
+1 MiB (`access:git-commands-too-long`). A command list the broker cannot read
+is refused as `access:git-ref`, and a content-encoded push body as
+`access:git-encoding`.
+
+The broker does not tell a force-push from a fast-forward. A force-push or a
+delete on a shared `card/**` branch is stopped by a forge branch protection on
+`card/**`, which the workspace's forge sync keeps on each repository.
+
+### What git shows
+
+Refusals come back in git's own protocol, so the rule is in git's output: a
+refused clone, fetch or push discovery prints `remote error: <rule>: <reason>`,
+and a push refused ref by ref prints each ref as rejected with its rule. Two
+kinds stay a plain `403`, which git reports only as an HTTP error: a refused
+`POST` (the local rules or the grants refused it after discovery passed) and a
+command list refused before any ref is decided (`access:git-ref`,
+`access:git-commands-too-long`, `access:git-encoding`). `stk audit` names the
+rule every time, and a push's row lists each ref with its decision (`refs`).
 
 ## Change it while it runs
 

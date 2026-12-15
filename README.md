@@ -244,6 +244,24 @@ keeps the cache when the block is unchanged and replaces it when it changed; `st
 the policy version and age. Until each agent has its own OS user, any agent on a node can claim any
 principal configured on it. Design: [docs/access-grants.md](docs/access-grants.md).
 
+`git: true` on that service (it needs `system: forge`) carries git over HTTPS too, on the paths
+outside `api_prefix`: a fetch is `read`, a push `propose` and needs preset `pull-requests` or
+`maintain`. A push may touch only the agent's `<login>/**` branches and `card/**` (create and
+update, never delete), never a tag, and nothing a forge branch protection keeps from that account;
+one refused ref refuses the push, and git prints the rule. The forge gets `Basic` with the agent's
+forge account and its own credential. Point git at the broker with the placeholder as a header:
+
+```sh
+stk run --principal prn_0123456789abcdef0123 -- sh -c '
+  git -c http.extraHeader="Authorization: Bearer $FORGEJO_TOKEN" \
+      -c http.sslCAInfo="$SSL_CERT_FILE" -c http.proxy="$HTTPS_PROXY" \
+      clone https://forge.example.test/acme/widgets.git'
+```
+
+`$FORGEJO_TOKEN` is the service's `env_var` (set `env_var: FORGEJO_TOKEN` on it), holding the
+agent's placeholder. The ref policy and every `access:git-*` refusal:
+[docs/access-grants.md](docs/access-grants.md#git-over-https).
+
 ### A public endpoint, for policy and audit only
 
 `auth: none` declares a forge service that holds no credential. The broker never

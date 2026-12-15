@@ -214,6 +214,11 @@ services:
 - A service with `system` set leaves out `repositories`, and only a
   `kind: forge` service can set it. The preset and any `rules:` apply exactly
   as for other forge services; only the repository list is not consulted.
+- `git: true` (only with `system: forge`) makes the service carry git's smart
+  HTTP too, on the paths outside `api_prefix`: a fetch is decided as `read`, a
+  push as `propose` and ref by ref, and a push needs preset `pull-requests` or
+  `maintain` (`builtin:git-push-preset` otherwise). See
+  [Git over HTTPS](/use/access-grants/#git-over-https).
 - At most one service may be governed by each system, and no service can be
   named `access`: that name holds the accounts credential, stored with
   `stk connect access` (see [Connect](/connect/)).

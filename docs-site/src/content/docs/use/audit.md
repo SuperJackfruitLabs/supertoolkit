@@ -30,6 +30,8 @@ for (`principal`) and the version of the grants that decided it
 (`policy_version`), and the grants' decision (`access_rule`, `access:` in the
 text view). For an allowed request its rule stays the local rule that allowed
 it; for a refusal by the grants its rule is the `access:` rule that refused it.
+A git push on such a service also carries `refs`, each ref of the push with its
+decision (`<ref> allow` or `<ref> <rule id>`, a `refs:` line in the text view).
 Rows for any other service carry none of these keys.
 
 ## No credential is ever recorded
