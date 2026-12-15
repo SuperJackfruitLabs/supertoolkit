@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -94,6 +95,17 @@ type accessRig struct {
 	forge func(http.ResponseWriter, *http.Request) bool
 	// secretErr, when set, is what the secret source answers every read with.
 	secretErr error
+	// secrets are the stored credentials by slot: "forge" is the shared one, "forge@<prn>" an
+	// agent's own.
+	secrets map[string]string
+}
+
+// dropShared removes the governed forge's shared credential: an agent with no slot of its own
+// then has none, which the source answers with ErrNoCredential.
+func (r *accessRig) dropShared() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.secrets, "forge")
 }
 
 func (r *accessRig) upstream() []upstreamHit {
@@ -167,22 +179,24 @@ func newAccessRigWith(t *testing.T, preset string, withAccess bool, keys string)
 	go func() { _ = prov.ServeTLS(provLn, "", "") }()
 	t.Cleanup(func() { _ = prov.Close() })
 
-	secrets := map[string]string{"forge": sharedFake, "forge@" + prnOwn: ownFake, "plain": plainFake}
+	rig.secrets = map[string]string{"forge": sharedFake, "forge@" + prnOwn: ownFake, "plain": plainFake}
 	opts := Options{
 		Config: cfg,
 		Secrets: func(service, principal string) (string, error) {
 			rig.mu.Lock()
+			defer rig.mu.Unlock()
 			rig.srcCalls = append(rig.srcCalls, service+"|"+principal)
-			secretErr := rig.secretErr
-			rig.mu.Unlock()
-			if secretErr != nil {
-				return "", secretErr
+			if rig.secretErr != nil {
+				return "", rig.secretErr
 			}
-			if s, ok := secrets[service+"@"+principal]; ok && principal != "" {
+			if s, ok := rig.secrets[service+"@"+principal]; ok && principal != "" {
 				return s, nil
 			}
-			if s, ok := secrets[service]; ok {
+			if s, ok := rig.secrets[service]; ok {
 				return s, nil
+			}
+			if service == "forge" && principal != "" {
+				return "", fmt.Errorf("%s: %w", service, ErrNoCredential)
 			}
 			return "", fmt.Errorf("no credential for %s", service)
 		},
@@ -581,7 +595,7 @@ func TestForgeClosedReposReadsEveryPageAndExactTopics(t *testing.T) {
 		}
 		return sharedFake, nil
 	}
-	closed, err := ForgeClosedRepos(context.Background(), svc, src, client)
+	closed, err := ForgeClosedRepos(context.Background(), svc, src, nil, client)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -620,7 +634,7 @@ func TestForgeClosedReposFailsOnARedirectOrABadAnswer(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			var hits atomic.Int64
 			client := forgeTLS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits.Add(1); h(w, r) }))
-			if _, err := ForgeClosedRepos(context.Background(), svc, src, client); err == nil {
+			if _, err := ForgeClosedRepos(context.Background(), svc, src, nil, client); err == nil {
 				t.Fatal("want an error")
 			}
 			if hits.Load() != 1 {
@@ -629,8 +643,100 @@ func TestForgeClosedReposFailsOnARedirectOrABadAnswer(t *testing.T) {
 		})
 	}
 	failing := func(string, string) (string, error) { return "", fmt.Errorf("none") }
-	if _, err := ForgeClosedRepos(context.Background(), svc, failing, http.DefaultClient); err == nil {
+	if _, err := ForgeClosedRepos(context.Background(), svc, failing, nil, http.DefaultClient); err == nil {
 		t.Fatal("want an error when the shared credential is missing")
+	}
+}
+
+// closedForge serves an empty repository search and records each request's Authorization.
+func closedForge(t *testing.T) (*http.Client, func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var auths []string
+	client := forgeTLS(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		auths = append(auths, r.Header.Get("Authorization"))
+		mu.Unlock()
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": []any{}})
+	}))
+	return client, func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), auths...)
+	}
+}
+
+// slotSource is a secret source with the given stored slots ("" is the shared credential): any
+// other read fails, an agent's with ErrNoCredential as the real source does with no shared one.
+func slotSource(slots map[string]string, asked *[]string) SecretSource {
+	return func(service, principal string) (string, error) {
+		*asked = append(*asked, principal)
+		if s, ok := slots[principal]; ok && service == "forge" {
+			return s, nil
+		}
+		if principal != "" {
+			return "", fmt.Errorf("%s: %w", service, ErrNoCredential)
+		}
+		return "", errors.New("no shared credential")
+	}
+}
+
+// With no shared credential, the closed list is read with the first served agent (by id) that has
+// a credential of its own.
+func TestClosedReposWithPrincipalCredential(t *testing.T) {
+	cfg := loadCfg(t, governedPolicy("https://accounts.example.test", "read"))
+	svc, _ := cfg.Service("forge")
+	client, auths := closedForge(t)
+	var asked []string
+	src := slotSource(map[string]string{prnShared: "forge_b_own", prnRead: "forge_c_own"}, &asked)
+	if _, err := ForgeClosedRepos(context.Background(), svc, src, []string{prnRead, prnShared, prnOwn}, client); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(asked, ",") != ","+prnOwn+","+prnShared {
+		t.Fatalf("source asked for %q, want the shared slot, then agents by id up to the first with one", asked)
+	}
+	for _, a := range auths() {
+		if a != "Bearer forge_b_own" {
+			t.Fatalf("authorization = %q, want the first agent's own credential", a)
+		}
+	}
+}
+
+// With no shared credential and no agent's own, the list is an error, which the access cache
+// reads as every repository closed; the forge is never asked.
+func TestClosedReposNoCredentialAllClosed(t *testing.T) {
+	cfg := loadCfg(t, governedPolicy("https://accounts.example.test", "read"))
+	svc, _ := cfg.Service("forge")
+	client, auths := closedForge(t)
+	for _, principals := range [][]string{nil, {prnOwn, prnShared}} {
+		var asked []string
+		if closed, err := ForgeClosedRepos(context.Background(), svc, slotSource(nil, &asked), principals, client); err == nil {
+			t.Fatalf("principals %v: closed = %v, want an error", principals, closed)
+		}
+		if len(asked) != len(principals)+1 {
+			t.Fatalf("principals %v: source asked %q", principals, asked)
+		}
+	}
+	if len(auths()) != 0 {
+		t.Fatalf("the forge was asked %d times with no credential", len(auths()))
+	}
+}
+
+// The shared credential, when stored, still reads the list: no agent's own is read.
+func TestSharedStillPreferred(t *testing.T) {
+	cfg := loadCfg(t, governedPolicy("https://accounts.example.test", "read"))
+	svc, _ := cfg.Service("forge")
+	client, auths := closedForge(t)
+	var asked []string
+	src := slotSource(map[string]string{"": sharedFake, prnOwn: ownFake}, &asked)
+	if _, err := ForgeClosedRepos(context.Background(), svc, src, []string{prnOwn}, client); err != nil {
+		t.Fatal(err)
+	}
+	if len(asked) != 1 || asked[0] != "" {
+		t.Fatalf("source asked for %q, want the shared slot only", asked)
+	}
+	if a := auths(); len(a) == 0 || a[0] != "Bearer "+sharedFake {
+		t.Fatalf("authorization = %q, want the shared credential", a)
 	}
 }
 
@@ -687,7 +793,7 @@ func TestForgeClosedReposPagesUntilAnEmptyPage(t *testing.T) {
 				}
 				_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": data})
 			}))
-			closed, err := ForgeClosedRepos(context.Background(), svc, src, client)
+			closed, err := ForgeClosedRepos(context.Background(), svc, src, nil, client)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -713,7 +819,7 @@ func TestForgeClosedReposPageCapIsAnError(t *testing.T) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "data": []map[string]any{
 			{"full_name": "acme/r" + r.URL.Query().Get("page"), "topics": []string{}}}})
 	}))
-	if closed, err := ForgeClosedRepos(context.Background(), svc, src, client); err == nil {
+	if closed, err := ForgeClosedRepos(context.Background(), svc, src, nil, client); err == nil {
 		t.Fatalf("want an error past the page cap, got %d repositories", len(closed))
 	}
 	if hits.Load() != 100 {

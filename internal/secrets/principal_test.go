@@ -1,11 +1,13 @@
 package secrets
 
 import (
+	"errors"
 	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/SuperJackfruitLabs/supertoolkit/internal/broker"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/credential"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/policy"
 )
@@ -71,5 +73,60 @@ services:
 	}
 	if _, err := src("forge", "prn_bad"); err == nil {
 		t.Error("a malformed principal was accepted")
+	}
+}
+
+// With no shared credential stored, an agent with no slot of its own on a governed service has
+// none: the source says so with broker.ErrNoCredential, which the broker refuses as
+// access:no-credential. An agent with a slot still gets it; an ungoverned service's missing
+// credential is an ordinary error.
+func TestSecretSourceNoSharedCredential(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "supertoolkit.yaml")
+	body := `workspace: test
+access:
+  accounts: https://accounts.example.test
+  principals: [` + agentA + `, ` + agentB + `]
+services:
+  forge:
+    kind: forge
+    provider: forgejo
+    host: forge.example.test
+    system: forge
+    preset: read
+  plain:
+    kind: forge
+    provider: forgejo
+    host: plain.example.test
+    repositories: [acme/web]
+    preset: read
+`
+	if err := os.WriteFile(p, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := policy.Load(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := credential.OpenStore(filepath.Join(dir, "state"), "passphrase")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slotA, _ := credential.PrincipalSlot("forge", agentA)
+	if err := store.Put(slotA, "own-a"); err != nil {
+		t.Fatal(err)
+	}
+	src := SecretSource(cfg, store, NewAcquirers(cfg, store, http.DefaultClient))
+	if got, err := src("forge", agentA); err != nil || got != "own-a" {
+		t.Fatalf("src(forge, A) = %q, %v; want own-a", got, err)
+	}
+	if _, err := src("forge", agentB); !errors.Is(err, broker.ErrNoCredential) {
+		t.Fatalf("src(forge, B) error = %v, want broker.ErrNoCredential", err)
+	}
+	if _, err := src("forge", ""); err == nil || errors.Is(err, broker.ErrNoCredential) {
+		t.Fatalf("src(forge, \"\") error = %v, want an ordinary missing-credential error", err)
+	}
+	if _, err := src("plain", agentA); err == nil || errors.Is(err, broker.ErrNoCredential) {
+		t.Fatalf("src(plain, A) error = %v, want an ordinary missing-credential error", err)
 	}
 }

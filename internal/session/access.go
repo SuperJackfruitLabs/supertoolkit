@@ -42,7 +42,11 @@ func (s *Session) startAccess(live *livepolicy.Config, store *credential.Store, 
 				if !ok {
 					return nil, errors.New("no governed service")
 				}
-				return broker.ForgeClosedRepos(ctx, svc, secrets.SecretSource(st.Cfg, store, st.Acqs), s.Broker.UpstreamClient())
+				var principals []string
+				if a := st.Cfg.Access(); a != nil {
+					principals = a.Principals
+				}
+				return broker.ForgeClosedRepos(ctx, svc, secrets.SecretSource(st.Cfg, store, st.Acqs), principals, s.Broker.UpstreamClient())
 			},
 			OnError: func(err error) {
 				var closed *access.ClosedListError

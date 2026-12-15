@@ -139,7 +139,7 @@ func newAccessE2E(t *testing.T) *accessE2E {
 		BaseURL: a.Accounts, Principals: a.Principals, Refresh: a.Refresh, MaxAge: a.MaxAge,
 		Credential: func() (string, error) { return "svc_e2e:not-a-real-secret", nil },
 		Closed: func(ctx context.Context) (map[string]bool, error) {
-			return broker.ForgeClosedRepos(ctx, svc, src, &http.Client{Transport: upstream})
+			return broker.ForgeClosedRepos(ctx, svc, src, a.Principals, &http.Client{Transport: upstream})
 		},
 		Now: func() time.Time { return time.Unix(0, clock.Load()) },
 	})

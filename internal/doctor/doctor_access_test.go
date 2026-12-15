@@ -68,3 +68,34 @@ func TestMissingCredentialAdviceOnAGovernedService(t *testing.T) {
 		}
 	}
 }
+
+// A governed service with no shared credential works for the agents that have their own: doctor
+// says how many do, what the rest get and whose credential reads the agents-closed list. With
+// none it is the missing-credential advice.
+func TestGovernedServiceWithoutSharedCredential(t *testing.T) {
+	const a, b = "prn_aaaaaaaaaaaaaaaaaaaa", "prn_bbbbbbbbbbbbbbbbbbbb"
+	has := func(slots ...string) func(string) bool {
+		return func(s string) bool {
+			for _, x := range slots {
+				if x == s {
+					return true
+				}
+			}
+			return false
+		}
+	}
+	none := governedNoSharedCheck("forge", []string{b, a}, has(), false)
+	if none.ok || !strings.Contains(none.note, "missing") {
+		t.Fatalf("no slots: check = %q, want the missing-credential advice", none.String())
+	}
+	one := governedNoSharedCheck("forge", []string{b, a}, has("forge@"+b), false)
+	for _, want := range []string{"1 of 2", "access:no-credential", "agents-closed", b, "every repository"} {
+		if !one.ok || !strings.Contains(one.note, want) {
+			t.Fatalf("one slot: check = %q, want ok and %q", one.String(), want)
+		}
+	}
+	both := governedNoSharedCheck("forge", []string{b, a}, has("forge@"+a, "forge@"+b), false)
+	if !both.ok || !strings.Contains(both.note, "2 of 2") || !strings.Contains(both.note, a+"'s") {
+		t.Fatalf("two slots: check = %q, want the first agent by id to read the list", both.String())
+	}
+}

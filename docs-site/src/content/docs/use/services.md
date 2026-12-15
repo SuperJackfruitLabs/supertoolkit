@@ -257,15 +257,17 @@ the request is allowed:
 A broker with a governed service but no grants to decide with refuses its
 requests (`access:not-configured`). The allowed request goes out with the
 agent's own credential when one is stored (`stk connect <service> --principal
-prn_…`, one plain token), and with the shared credential otherwise. Every row
+prn_…`, one plain token), and with the shared credential otherwise; with
+neither it is refused (`access:no-credential`). Every row
 `stk audit` records for it carries the agent, the grants' policy version and
 the grants' decision (`access_rule`) beside the local rule.
 
 An `owner/*` grant leaves out every repository the forge marks with the topic
 `agents-closed`, read from the forge's repository search with the shared
-credential; only a grant naming the repository exactly reaches it. That
-credential must be able to see every repository of each governed owner, or a
-private closed repository it cannot see is never closed.
+credential (without one, with the first agent's own, by id); only a grant
+naming the repository exactly reaches it. That credential must be able to see
+every repository of each governed owner, or a private closed repository it
+cannot see is never closed.
 
 ## A public endpoint, for policy and audit only
 

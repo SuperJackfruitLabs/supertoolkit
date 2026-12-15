@@ -707,3 +707,70 @@ func TestGitPushBenchRefsThroughBroker(t *testing.T) {
 	st, hdr, resp = r.push(t, prnOwn, pushBody(zeroOID+" "+oidA+" "+benchPin), nil)
 	r.pushRefused(t, st, hdr, resp, "access:git-tag", 0)
 }
+
+// noCredentialRefused asserts a request refused as access:no-credential: never forwarded, never a
+// 502, recorded with the rule.
+func (r *accessRig) noCredentialRefused(t *testing.T, st int, resp string) {
+	t.Helper()
+	if st == http.StatusBadGateway || !strings.Contains(resp, "access:no-credential") {
+		t.Fatalf("got %d %q, want a refusal by access:no-credential", st, resp)
+	}
+	if hits := r.upstream(); len(hits) != 0 {
+		t.Fatalf("the forge received %+v for an agent with no credential", hits)
+	}
+	if rec := r.lastRecord(t); rec.Rule != "access:no-credential" || !strings.HasPrefix(rec.Status, "403 denied: access:no-credential") {
+		t.Fatalf("record = %+v, want a refusal by access:no-credential", rec)
+	}
+}
+
+// On a service with no shared credential, an agent with no credential of its own is refused as
+// access:no-credential, in git's protocol on git's paths; an agent with its own still works.
+func TestNoSlotNoSharedRefused(t *testing.T) {
+	t.Run("api", func(t *testing.T) {
+		r := newAccessRigGit(t, "pull-requests", true, true)
+		r.dropShared()
+		st, body := r.send(t, "GET", "forge.example.test", "/api/v1/repos/acme/web", PlaceholderFor("forge", prnShared))
+		if st != http.StatusForbidden || !strings.Contains(body, "rule access:no-credential (") {
+			t.Fatalf("got %d %q, want 403 by access:no-credential", st, body)
+		}
+		r.noCredentialRefused(t, st, body)
+		st, body = r.send(t, "GET", "forge.example.test", "/api/v1/repos/acme/web", PlaceholderFor("forge", prnOwn))
+		if hits := r.upstream(); st != 200 || len(hits) != 1 || hits[0].Auth != "Bearer "+ownFake {
+			t.Fatalf("agent with its own credential: got %d %q, forge saw %+v", st, body, hits)
+		}
+	})
+	t.Run("git discovery", func(t *testing.T) {
+		for _, service := range []string{"git-upload-pack", "git-receive-pack"} {
+			r := newAccessRigGit(t, "pull-requests", true, true)
+			r.dropShared()
+			req, _ := http.NewRequestWithContext(context.Background(), "GET", "https://forge.example.test/acme/web.git/info/refs?service="+service, nil)
+			req.Header.Set("Authorization", "Bearer "+PlaceholderFor("forge", prnShared))
+			resp, err := r.client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b, _ := io.ReadAll(resp.Body)
+			resp.Body.Close()
+			if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/x-"+service+"-advertisement" || !strings.Contains(string(b), "ERR access:no-credential: ") {
+				t.Fatalf("%s: got %d %v %q, want an advertisement refusal", service, resp.StatusCode, resp.Header, b)
+			}
+			r.noCredentialRefused(t, resp.StatusCode, string(b))
+		}
+	})
+	t.Run("git push", func(t *testing.T) {
+		// A branch push reads the credential for the forge's branch read; a pin push reads none
+		// there, and is refused before it is forwarded.
+		for _, line := range []string{zeroOID + " " + oidA + " refs/heads/card/x", zeroOID + " " + oidA + " " + benchPin} {
+			r := newAccessRigWith(t, "pull-requests", true, benchKeys)
+			r.dropShared()
+			st, hdr, resp := r.push(t, prnShared, pushBody(line), nil)
+			if st != 200 || hdr.Get("Content-Type") != "application/x-git-receive-pack-result" || !strings.Contains(resp, " access:no-credential: ") {
+				t.Fatalf("%s: got %d %v %q, want a report-status refusal", line, st, hdr, resp)
+			}
+			r.noCredentialRefused(t, st, resp)
+			if rec := r.lastRecord(t); len(rec.Refs) != 1 || !strings.HasSuffix(rec.Refs[0], " access:no-credential") {
+				t.Fatalf("record refs = %q", rec.Refs)
+			}
+		}
+	})
+}

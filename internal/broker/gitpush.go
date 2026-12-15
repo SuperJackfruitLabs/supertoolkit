@@ -367,7 +367,17 @@ func (b *Broker) checkPush(w http.ResponseWriter, r *http.Request, rec *Record, 
 		}
 		return b.forgeBranch(ctx, svc, repo, gitUser(account), s, name)
 	})
-	if credErr != nil {
+	// An allowed push is sent with the credential next, so an agent with none is refused here, in
+	// git's protocol, like a ref; a push with no ref update (git's probe) is left to the request.
+	if credErr == nil && ok && len(refs) > 0 && svc.Entry().Auth != catalog.AuthNone {
+		_, credErr = secret()
+	}
+	if errors.Is(credErr, ErrNoCredential) {
+		for i := range refs {
+			refs[i] = RefDecision{Ref: refs[i].Ref, Rule: RuleAccessNoCredential, Reason: noCredentialReason}
+		}
+		ok = false
+	} else if credErr != nil {
 		drainPush(r)
 		b.noCredential(w, *rec, svc, credErr)
 		return false

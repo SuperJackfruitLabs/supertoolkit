@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"sort"
 	"strings"
 	"time"
 
@@ -78,6 +79,10 @@ func doctorChecks() []check {
 		note := auth.String()
 		if svc.Entry().Auth == catalog.AuthNone {
 			out = append(out, check{ok: true, label: "credential for " + name, note: note + " — " + auth.Reassurance()})
+			continue
+		}
+		if !store.Has(name) && svc.System() != "" && cfg.Access() != nil {
+			out = append(out, governedNoSharedCheck(name, cfg.Access().Principals, store.Has, svc.Device().Supported()))
 			continue
 		}
 		if !store.Has(name) {
@@ -158,13 +163,34 @@ func missingCredentialAdvice(name string, device, governed bool) string {
 		advice += " or `stk connect " + name + " --device` with no browser here"
 	}
 	if governed {
-		// The agents-closed list is read with the shared credential only, so without one every
-		// owner/* grant stays paused, and with one that cannot see a private repository that
-		// repository is never closed.
-		advice += "; the agents-closed list is read with it, so owner/* grants stay paused until it is stored," +
-			" and it must be able to see every repository of each governed owner"
+		// The agents-closed list is read with the shared credential, or without one with the first
+		// served agent's own, so with neither every owner/* grant stays paused, and with one that
+		// cannot see a private repository that repository is never closed.
+		advice += "; the agents-closed list is read with it (or, without it, with the first served agent's own)," +
+			" so owner/* grants stay paused until one is stored, and it must be able to see every repository of each governed owner"
 	}
 	return advice
+}
+
+// governedNoSharedCheck is the credential line of a governed service with no shared credential.
+// The agents with their own still work, an agent without one is refused (access:no-credential),
+// and the first of them by id reads the agents-closed list. With none it is the missing advice.
+func governedNoSharedCheck(name string, principals []string, has func(string) bool, device bool) check {
+	sorted := append([]string(nil), principals...)
+	sort.Strings(sorted)
+	var own []string
+	for _, p := range sorted {
+		if slot, err := credential.PrincipalSlot(name, p); err == nil && has(slot) {
+			own = append(own, p)
+		}
+	}
+	label := "credential for " + name
+	if len(own) == 0 {
+		return check{label: label, note: missingCredentialAdvice(name, device, true)}
+	}
+	return check{ok: true, label: label, note: fmt.Sprintf("no shared credential; %d of %d agents have their own"+
+		" (an agent without one is refused as access:no-credential); the agents-closed list is read with %s's,"+
+		" which must be able to see every repository of each governed owner", len(own), len(principals), own[0])}
 }
 
 // leakCheck confirms no real credential is reachable from the environment a

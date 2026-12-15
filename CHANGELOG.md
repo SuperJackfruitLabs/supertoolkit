@@ -39,6 +39,14 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
   rule id `access:git-pin`. Pins are decided by their shape and never read from the forge; the
   checkpoint branch still needs the forge to let the account push to it. Any other value, or
   `git_refs` without `git: true`, fails to load. Without it, a push is decided exactly as before.
+- A governed forge service no longer needs a shared credential. An agent with its own credential
+  works as before; an agent with none on a service with no shared one is refused with the new rule
+  id `access:no-credential` (in git's protocol on git's discovery and push), never a `502` and
+  never forwarded. The `agents-closed` list is read with the shared credential when one is stored,
+  otherwise with the own credential of the first agent in `principals` (by id) that has one, which
+  must be able to see every repository of each governed owner; with neither, `owner/*` grants stay
+  paused as before. `stk doctor` reports such a service as working, with how many agents have their
+  own credential and whose reads the list.
 
 ## v0.0.12 — 2026-12-14
 

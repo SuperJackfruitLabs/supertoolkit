@@ -16,6 +16,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/catalog"
 	"io"
@@ -788,6 +789,10 @@ See docs/limitations.md.
 	// is injected, so the request goes upstream exactly as the client sent it.
 	if entry.Auth != catalog.AuthNone {
 		secret, err := readSecret()
+		if errors.Is(err, ErrNoCredential) {
+			deny(RuleAccessNoCredential, noCredentialReason)
+			return
+		}
 		if err != nil {
 			b.noCredential(w, rec, svc, err)
 			return

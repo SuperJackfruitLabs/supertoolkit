@@ -29,6 +29,8 @@ this order, and both must say yes:
 
 Nothing is read from the credential store until all of them allow. The allowed request goes out with the
 agent's own credential when one is stored for it, and with the shared service credential otherwise.
+The shared credential is optional: on a service without one, an agent with no credential of its own
+is refused as `access:no-credential` and nothing is sent.
 The agent never sees either: it carries `stk:ref:<service>:v1:<principal>`.
 
 ## Verbs
@@ -50,15 +52,19 @@ git's `info/refs` discovery on a service without `git: true` ([Git over HTTPS](#
 An exact `owner/repo` grant always matches, case-insensitively. `owner/*` matches every repository
 of that owner except one the forge marks with the topic `agents-closed`; the broker reads that list
 from the forge's repository search with the service's shared credential, through the same upstream
-transport it forwards with. If the list cannot be read in full, every repository counts as closed
+transport it forwards with. With no shared credential stored, it reads the list with the own
+credential of the first agent in `principals` (sorted by id) that has one. If the list cannot be read in full, every repository counts as closed
 for that snapshot, so only exact grants pass: the reason is logged like a refresh failure, and
 `stk doctor` says `wildcard grants paused: closed-repo list unavailable (<reason>)`.
 
-**The shared credential must be able to see every repository of each governed owner.** The search
-only returns what that credential can see, so a private repository marked `agents-closed` that it
-cannot see is missing from the list and is never closed: an `owner/*` grant then reaches it with an
-agent's own credential. With no shared credential stored, the list is never read and `owner/*`
-grants stay paused; `stk doctor` says so on the service's credential line.
+**The credential that reads the list must be able to see every repository of each governed
+owner.** The search only returns what that credential can see, so a private repository marked
+`agents-closed` that it cannot see is missing from the list and is never closed: an `owner/*` grant
+then reaches it with another agent's own credential. When the list is read with an agent's own
+credential, that agent's account must see at least what every other served agent's can. With no
+shared credential and no agent's own stored, the list is never read and `owner/*` grants stay
+paused; `stk doctor` says so on the service's credential line, and with agents' own credentials
+only it names how many agents have one and whose reads the list.
 
 ## The cache
 
@@ -115,6 +121,7 @@ was built for.
 | `access:stale` | the grants are older than `max_age` and the request needs more than `read` |
 | `access:no-verb` | the request names no repository verb and is not one of the identity reads (`GET`/`HEAD` of `/user` or `/version`) |
 | `access:no-grant` | no unexpired grant gives the needed verb on the repository (an `owner/*` grant never gives a closed one) |
+| `access:no-credential` | the request is allowed, but the agent has no credential of its own and the service has no shared one; decided after the grants, never a `502` |
 
 An allowed request records, as `access_rule`, `access:identity` (`GET /user` or `GET /version`,
 which need only an active agent) or `access:<source>`, the source of the grant that allowed it (for
@@ -187,7 +194,8 @@ only from the repository's owners and admins. For an agent whose forge account i
    no ref. Each read may take 30 seconds and all of one push's reads together 60; a read the
    deadline cuts off refuses as `access:git-forge-unreachable`. A credential that cannot be read
    for these reads is answered as for any request: `502`, `no credential for <service>`, nothing
-   sent.
+   sent; an agent with no credential of its own on a service with no shared one has every ref
+   refused as `access:no-credential`, for a push whose refs need no read (pins) too.
 7. One refused ref refuses the whole push: nothing is forwarded.
 
 **The bench ref set.** A service with `git_refs: bench` (beside `git: true`; any other value, or
@@ -239,9 +247,9 @@ Refusals are answered in git's own protocol, so the agent sees the rule in git's
 - A refused discovery (`GET …/info/refs?service=…`), whatever refused it (an `access:` id, a local
   rule, `builtin:git-push-preset`), is a `200` advertisement carrying an `ERR` line with the rule
   and its reason; git prints it as `remote error`.
-- A push refused by the ref policy is a `200` report-status with one `ng` line per ref, naming each
-  ref's rule (an allowed ref is reported `refused with the rest of this push`), on git's side band
-  when the client asked for one.
+- A push refused by the ref policy, or as `access:no-credential`, is a `200` report-status with one
+  `ng` line per ref, naming each ref's rule (an allowed ref is reported `refused with the rest of
+  this push`), on git's side band when the client asked for one.
 
 The rest are a plain `403`, which git shows only as an HTTP error: a `POST` the local rules or the
 grants refuse, and a command list the broker cannot read (`access:git-ref` for a malformed one,

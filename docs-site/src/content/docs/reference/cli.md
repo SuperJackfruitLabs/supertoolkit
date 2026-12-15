@@ -18,7 +18,7 @@ into the broker without putting it in command arguments.
 | `stk add <service>...` | add services, with safe default policy ([Services](/use/services/)) |
 | `stk connect <service>` | store a credential, read from stdin ([Connect](/connect/)) |
 | `stk connect access` | store the credential accounts issued (`svc_…:<secret>`), read from stdin; needs an `access:` block ([Services](/use/services/#repositories-decided-by-grants)) |
-| `stk connect <service> --principal <prn_…>` | store one agent's own credential for a service governed by grants (`system:`), read from stdin, in a slot beside the shared one; the broker uses it for that agent and falls back to the shared credential when an agent has none. Refused for any other service and for a principal the `access:` block does not list |
+| `stk connect <service> --principal <prn_…>` | store one agent's own credential for a service governed by grants (`system:`), read from stdin, in a slot beside the shared one; the broker uses it for that agent and falls back to the shared credential when an agent has none (with no shared one either, that agent is refused as `access:no-credential`). Refused for any other service and for a principal the `access:` block does not list |
 | `stk connect <service> --browser` | OAuth 2.0 authorization code with PKCE |
 | `stk connect <service> --device` | the device grant, for a machine with no browser |
 | `stk handover key [--json]` | print this broker's hand-over key, which can only seal |
