@@ -139,8 +139,8 @@ func newAccessRigGit(t *testing.T, preset string, withAccess, git bool) *accessR
 			rig.hits = append(rig.hits, upstreamHit{r.Host, r.Method, r.URL.EscapedPath(), r.Header.Get("Authorization"), r.URL.RawQuery, string(body)})
 			forge := rig.forge
 			rig.mu.Unlock()
-			// The forge handler reads the body again, with its length known (CGI refuses chunked).
-			r.Body, r.ContentLength, r.TransferEncoding = io.NopCloser(bytes.NewReader(body)), int64(len(body)), nil
+			// The forge handler reads the body again, framed as the broker forwarded it.
+			r.Body = io.NopCloser(bytes.NewReader(body))
 			if forge != nil && forge(w, r) {
 				return
 			}

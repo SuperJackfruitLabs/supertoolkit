@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/cgi" //nolint:gosec // G504 is Go < 1.6.3 only; the fake forge runs git http-backend as CGI
 	"os"
@@ -92,6 +93,13 @@ func newGitE2E(t *testing.T) *gitE2E {
 			w.WriteHeader(http.StatusNotFound)
 			return true
 		}
+		// git's CGI backend refuses a chunked body, so it gets the body with its length known.
+		body, err := io.ReadAll(req.Body)
+		if err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return true
+		}
+		req.Body, req.ContentLength, req.TransferEncoding = io.NopCloser(bytes.NewReader(body)), int64(len(body)), nil
 		backendHandler.ServeHTTP(w, req)
 		return true
 	}
