@@ -306,6 +306,8 @@ func TestCLICharacterization(t *testing.T) {
 		{"doctor"}, {"doctor", "--json"},
 		{"handover"}, {"handover", "bogus"}, {"handover", "seal"}, {"handover", "seal", "github"},
 		{"handover", "open"}, {"handover", "open", "github", "extra"},
+		{"access"}, {"access", "bogus"}, {"access", "request"}, {"access", "status", "acr_1"},
+		{"access", "request", "--resource", "acme/web", "--verb", "read", "--reason", "r", "--card", "c", "--for", "1h"},
 	} {
 		write("", args...)
 	}

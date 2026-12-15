@@ -40,7 +40,7 @@ next release follows the latest `v` tag. `scripts/release.sh vX.Y.Z` stamps the 
   the daemon serves)
 - Commands: `serve`, `mcpcmd` (`stk mcp`, `stk approvals`), `publishcmd` (`stk publish`), `managedtoolkit` (the managed-* commands),
   `setup` (`stk init`, `add`, `connect`, `handover`), `credcmd` (`stk verify`, `revoke`), `doctor`,
-  `proxyenv` (`stk env`), `uicmd` (`stk ui`)
+  `proxyenv` (`stk env`), `uicmd` (`stk ui`), `accesscmd` (`stk access`)
 - `internal/clitest`: fixtures the command packages' tests share; only tests import it
 - `internal/treatytest`: reads the treaty contracts `treaty.json` vendors under `testdata/treaty/`
   (`treaty sync` writes them, CI's `treaty verify` checks them); only tests import it

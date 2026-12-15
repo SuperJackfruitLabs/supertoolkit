@@ -58,6 +58,13 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
   the request id and outcome, never the reason. Without an `access:` block `stk.invalid` is
   unchanged.
 
+- `stk access request --resource <owner/repo> --verb <v> --reason <text> --card <ref> --for <N>h`
+  (`--verb` repeatable, `--system`, `--wait`, `--timeout`, `--json`) and
+  `stk access status <acr_id>`: an agent asks for access, and reads the outcome, through the
+  broker in front of it, as the agent its placeholder names. One line per outcome; exit 0
+  approved or already granted, 3 pending, 4 denied, expired or refused, 2 usage or transport. The
+  same command twice is one request.
+
 ### Changed
 
 - An `access:no-grant` refusal names the repository and says how to ask:

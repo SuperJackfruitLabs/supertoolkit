@@ -286,7 +286,10 @@ line.
 
 ## Access requests
 
-An agent that lacks a grant can ask for it. Accounts owns the request (its record, deduplication,
+An agent that lacks a grant can ask for it, with `stk access request --resource <owner/repo>
+--verb <v> --reason <text> --card <ref> --for <N>h` (and read the outcome later with
+`stk access status <acr_id>`; the docs site page "Access grants from accounts" has every flag,
+output line and exit code). Accounts owns the request (its record, deduplication,
 the decision and the grant it writes); the broker is only the agent's way in, because the agent
 holds no accounts credential and the broker already knows which agent is asking.
 
@@ -316,6 +319,20 @@ The agent's reason is never written.
 
 Without an `access:` block nothing about `stk.invalid` changes: it is any other host outside
 policy.
+
+### The command
+
+`stk access` holds no credential and talks only to the broker: it finds the agent's placeholder in
+its environment (exactly one principal across every `stk:ref:<service>:v1:prn_…` value, or exit 2),
+reaches `stk.invalid` through `HTTPS_PROXY` (never directly: no proxy is exit 2) and trusts the CA
+from `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE` or `NODE_EXTRA_CA_CERTS`. The
+`requestKey` is `cli-` and the first 32 hex digits of SHA-256 over the principal, system, resource,
+the sorted verbs and the card, joined with NUL, so running the same command twice is one request
+(accounts answers the open one) and a different wording of the reason or duration does not make a
+second. Exit codes: 0 approved or already granted, 3 pending, 4 denied, expired or refused (a
+request's status, or a `403`, `409`, `422` or `429` refusal from the broker or accounts), 2 usage,
+environment or transport (including `400`, `404` and `5xx`). `--wait` polls every 5 seconds until
+the request is no longer pending or `--timeout` (default 10 minutes) passes.
 
 ## Per-agent credentials
 

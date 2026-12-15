@@ -44,6 +44,8 @@ effect.
 | `stk approvals refuse <id>` | refuse it; `stk approvals deny <id>` too |
 | `stk audit [--limit <n>] [--json]` | what the broker did, newest first ([Audit](/use/audit/)). `-n` is `--limit` |
 | `stk ui [--bind <addr>] [--no-open]` | the web interface on a one-time link ([Web interface](/reference/web-ui/)) |
+| `stk access request --resource <owner/repo> --verb <v> --reason <text> --card <ref> --for <N>h` | ask accounts for access through the broker, as the agent the environment's placeholder names, with `--verb` repeatable, `--system`, `--wait`, `--timeout`, `--json`; exit 0 approved or already granted, 3 pending, 4 denied, expired or refused, 2 usage or transport ([Asking for access](/use/access-grants/#asking-for-access)) |
+| `stk access status <acr_id> [--json]` | what became of an access request, with the same lines and exit codes |
 | `stk publish submit\|perform <id>\|recover` | SuperPipeline-gated publishing to X; exit 3 means the gate awaits a person ([Gated publishing](/use/publish/)) |
 
 ## Run the broker for agents

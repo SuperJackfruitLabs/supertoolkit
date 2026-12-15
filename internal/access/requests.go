@@ -29,7 +29,7 @@ var RequestID = regexp.MustCompile(`^acr_[0-9a-f]{16}$`)
 // RequestBody is what an agent asks for (treaty: CreateAccessRequest). Principal is always the
 // one CreateRequest is given: whatever a caller put there is replaced.
 type RequestBody struct {
-	Principal     string   `json:"principal"`
+	Principal     string   `json:"principal,omitempty"`
 	RequestKey    string   `json:"requestKey"`
 	System        string   `json:"system"`
 	Resource      string   `json:"resource"`

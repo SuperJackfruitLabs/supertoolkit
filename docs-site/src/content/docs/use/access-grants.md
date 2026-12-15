@@ -313,6 +313,57 @@ push's row lists each ref with its decision (`refs`).
 
 ## Asking for access
 
+An agent refused with `access:no-grant` can ask for the access its card needs,
+from inside the environment `stk run --principal` (or `stk env --principal`)
+gave it:
+
+```sh
+stk access request --resource acme/web --verb propose \
+  --reason "the card needs a pull request" --card <card link> --for 24h
+```
+
+| Flag | |
+|---|---|
+| `--resource <owner/repo>` | one repository; a wildcard is never requestable |
+| `--verb <v>` | `read`, `comment`, `propose`, `publish` or `admin`; repeat for more than one |
+| `--reason <text>` | why the card needs it, for the person who decides (at most 500 characters) |
+| `--card <ref>` | the card the access is for |
+| `--for <N>h` | how long, in whole hours, 1h to 720h; accounts caps it, and the grant runs from the decision |
+| `--system <name>` | the outside system, `forge` unless set |
+| `--wait` | ask again every 5 seconds until someone decides, or `--timeout` (default `10m`) passes |
+| `--json` | print accounts' answer as it came instead of the line |
+
+It prints one line:
+
+- `pending acr_… — a person must decide by <time>; nothing has changed yet` (exit 3)
+- `approved acr_… — <verbs> on <resource> until <time>; this broker applies it within a minute, the forge within five` (exit 0)
+- `already granted (<source>, until <time>)`, or `no expiry` (exit 0)
+- `denied acr_… by <name>`, `expired acr_… — nobody decided; ask again only if the card still needs it`, or `refused acr_… — <why>` (exit 4)
+
+A refusal by the broker (such as `access:requests-off`) or by accounts (such as
+`too_many_pending`) is printed on stderr with exit 4; a usage error, no
+placeholder, or a broker that cannot be reached is exit 2. Asking again for the
+same thing on the same card is the same request: the command derives its
+`requestKey` from the agent, system, repository, verbs and card, so a retry
+returns the open request instead of making a second one.
+
+```sh
+stk access status acr_0123456789abcdef [--json]
+```
+
+reads what became of a request, with the same lines and exit codes.
+
+The command finds the agent in the environment: the one per-agent placeholder
+(`stk:ref:<service>:v1:prn_…`) among its variables. With none it exits 2
+saying `no per-agent placeholder in the environment; load the broker settings
+first`; with placeholders for two different agents it exits 2 too. It reaches
+the broker through `HTTPS_PROXY` and trusts the broker's CA from
+`SSL_CERT_FILE` (or `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE`,
+`NODE_EXTRA_CA_CERTS`), the variables the broker sets; without `HTTPS_PROXY` it
+fails rather than going direct. It holds no credential.
+
+### What the broker does with it
+
 With `requests: true`, the broker answers one host itself, `stk.invalid`, for
 the agents it serves. Nothing sent there leaves the node except to accounts,
 and the name never resolves:

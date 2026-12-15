@@ -41,8 +41,9 @@ var layers = [][]string{
 	{"native", "session"},
 	// What the daemon serves; `stk doctor` and its probe; the managed Toolkit commands; `stk env`.
 	{"controlplane", "doctor", "managedtoolkit", "proxyenv"},
-	// The commands that run a daemon, speak to one, or execute durable gated publishing.
-	{"mcpcmd", "publishcmd", "serve", "uicmd"},
+	// The commands that run a daemon, speak to one, execute durable gated publishing, or ask the
+	// broker for access.
+	{"accesscmd", "mcpcmd", "publishcmd", "serve", "uicmd"},
 }
 
 // knownBackEdges are imports that point up or across the layers and are allowed for now. It may

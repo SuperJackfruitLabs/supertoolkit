@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 
+	"github.com/SuperJackfruitLabs/supertoolkit/internal/accesscmd"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/approval"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/audit"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/credcmd"
@@ -65,6 +66,10 @@ func usage() {
                               what the broker actually did, newest first
   stk approvals [allow|refuse <id>]
                               what is waiting on you, and decide it
+  stk access request --resource <owner/repo> --verb <v> --reason <text> --card <ref> --for <N>h
+                              ask accounts for access through the broker, as the agent
+                              the environment's placeholder names (exit 3: pending)
+  stk access status <acr_id>  what became of an access request
   stk publish submit|perform <id>|recover
                               durable SuperPipeline-gated automatic X publishing
                               exit 3 means the gate is awaiting a person's decision
@@ -135,6 +140,8 @@ func main() {
 		err = audit.Command(os.Args[2:])
 	case "approvals", "approval":
 		err = mcpcmd.Approvals(os.Args[2:])
+	case "access":
+		os.Exit(accesscmd.Command(os.Args[2:]))
 	case "publish":
 		err = publishcmd.Command(os.Args[2:], version)
 	case "ui":

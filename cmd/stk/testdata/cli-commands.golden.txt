@@ -35,6 +35,10 @@ stk — supertoolkit
                               what the broker actually did, newest first
   stk approvals [allow|refuse <id>]
                               what is waiting on you, and decide it
+  stk access request --resource <owner/repo> --verb <v> --reason <text> --card <ref> --for <N>h
+                              ask accounts for access through the broker, as the agent
+                              the environment's placeholder names (exit 3: pending)
+  stk access status <acr_id>  what became of an access request
   stk publish submit|perform <id>|recover
                               durable SuperPipeline-gated automatic X publishing
                               exit 3 means the gate is awaiting a person's decision
@@ -87,6 +91,10 @@ stk — supertoolkit
                               what the broker actually did, newest first
   stk approvals [allow|refuse <id>]
                               what is waiting on you, and decide it
+  stk access request --resource <owner/repo> --verb <v> --reason <text> --card <ref> --for <N>h
+                              ask accounts for access through the broker, as the agent
+                              the environment's placeholder names (exit 3: pending)
+  stk access status <acr_id>  what became of an access request
   stk publish submit|perform <id>|recover
                               durable SuperPipeline-gated automatic X publishing
                               exit 3 means the gate is awaiting a person's decision
@@ -139,6 +147,10 @@ stk — supertoolkit
                               what the broker actually did, newest first
   stk approvals [allow|refuse <id>]
                               what is waiting on you, and decide it
+  stk access request --resource <owner/repo> --verb <v> --reason <text> --card <ref> --for <N>h
+                              ask accounts for access through the broker, as the agent
+                              the environment's placeholder names (exit 3: pending)
+  stk access status <acr_id>  what became of an access request
   stk publish submit|perform <id>|recover
                               durable SuperPipeline-gated automatic X publishing
                               exit 3 means the gate is awaiting a person's decision
@@ -191,6 +203,10 @@ stk — supertoolkit
                               what the broker actually did, newest first
   stk approvals [allow|refuse <id>]
                               what is waiting on you, and decide it
+  stk access request --resource <owner/repo> --verb <v> --reason <text> --card <ref> --for <N>h
+                              ask accounts for access through the broker, as the agent
+                              the environment's placeholder names (exit 3: pending)
+  stk access status <acr_id>  what became of an access request
   stk publish submit|perform <id>|recover
                               durable SuperPipeline-gated automatic X publishing
                               exit 3 means the gate is awaiting a person's decision
@@ -266,6 +282,10 @@ stk — supertoolkit
                               what the broker actually did, newest first
   stk approvals [allow|refuse <id>]
                               what is waiting on you, and decide it
+  stk access request --resource <owner/repo> --verb <v> --reason <text> --card <ref> --for <N>h
+                              ask accounts for access through the broker, as the agent
+                              the environment's placeholder names (exit 3: pending)
+  stk access status <acr_id>  what became of an access request
   stk publish submit|perform <id>|recover
                               durable SuperPipeline-gated automatic X publishing
                               exit 3 means the gate is awaiting a person's decision
@@ -320,6 +340,10 @@ stk — supertoolkit
                               what the broker actually did, newest first
   stk approvals [allow|refuse <id>]
                               what is waiting on you, and decide it
+  stk access request --resource <owner/repo> --verb <v> --reason <text> --card <ref> --for <N>h
+                              ask accounts for access through the broker, as the agent
+                              the environment's placeholder names (exit 3: pending)
+  stk access status <acr_id>  what became of an access request
   stk publish submit|perform <id>|recover
                               durable SuperPipeline-gated automatic X publishing
                               exit 3 means the gate is awaiting a person's decision
@@ -956,6 +980,52 @@ exit 1
 --- stdout
 --- stderr
 stk: usage: stk handover open <service> [--principal <id>]   (the envelope is read from stdin)
+
+
+$ stk access
+exit 2
+--- stdout
+--- stderr
+stk access: usage: stk access request --resource <owner/repo> --verb <v> [--verb <v>] --reason <text> --card <ref> --for <N>h
+                          [--system forge] [--wait] [--timeout 10m] [--json]
+       stk access status <acr_id> [--json]
+
+
+$ stk access bogus
+exit 2
+--- stdout
+--- stderr
+stk access: unknown subcommand "bogus"
+usage: stk access request --resource <owner/repo> --verb <v> [--verb <v>] --reason <text> --card <ref> --for <N>h
+                          [--system forge] [--wait] [--timeout 10m] [--json]
+       stk access status <acr_id> [--json]
+
+
+$ stk access request
+exit 2
+--- stdout
+--- stderr
+stk access: --resource, --verb, --reason, --card and --for are required
+usage: stk access request --resource <owner/repo> --verb <v> [--verb <v>] --reason <text> --card <ref> --for <N>h
+                          [--system forge] [--wait] [--timeout 10m] [--json]
+       stk access status <acr_id> [--json]
+
+
+$ stk access status acr_1
+exit 2
+--- stdout
+--- stderr
+stk access: want a request id, acr_ and 16 hex digits
+usage: stk access request --resource <owner/repo> --verb <v> [--verb <v>] --reason <text> --card <ref> --for <N>h
+                          [--system forge] [--wait] [--timeout 10m] [--json]
+       stk access status <acr_id> [--json]
+
+
+$ stk access request --resource acme/web --verb read --reason r --card c --for 1h
+exit 2
+--- stdout
+--- stderr
+stk access: no per-agent placeholder in the environment; load the broker settings first
 
 
 $ stk init
