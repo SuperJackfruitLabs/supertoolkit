@@ -123,13 +123,16 @@ func TestAFailedWarmLoadIsReportedOnceAndSeedsTheThrottle(t *testing.T) {
 	var mu sync.Mutex
 	var got []error
 	l := NewLive()
+	// A frozen clock: the throttle's ten-interval window never passes, however slow the host, so
+	// every repeat of the warm failure is held back.
+	frozen := time.Unix(1000, 0)
 	err := l.Replace(context.Background(), Options{BaseURL: f.srv.URL, Credential: func() (string, error) { return fakeSv, nil },
-		Principals: []string{prnA}, Refresh: 10 * time.Millisecond,
+		Principals: []string{prnA}, Refresh: 10 * time.Millisecond, Now: func() time.Time { return frozen },
 		OnError: func(e error) { mu.Lock(); got = append(got, e); mu.Unlock() }}, true)
 	if err == nil || strings.Contains(err.Error(), fakeSv) {
 		t.Fatalf("Replace error = %v", err)
 	}
-	time.Sleep(50 * time.Millisecond) // about five identical failures from the ticker, inside the 100ms window
+	time.Sleep(100 * time.Millisecond) // about ten identical failures from the ticker
 	l.Stop()
 	mu.Lock()
 	defer mu.Unlock()
