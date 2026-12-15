@@ -109,12 +109,13 @@ func StartWith(cfg *policy.Config, store *credential.Store, dir string, o Option
 	// only when its policy names one, and a policy with none is byte-for-byte what it was.
 	var accessLive *access.Live
 	var decider broker.AccessDecider
+	var requester broker.AccessRequester
 	if cfg.Access() != nil || o.Live != nil {
 		accessLive = access.NewLive()
-		decider = accessLive
+		decider, requester = accessLive, accessLive
 	}
 	b, err := broker.New(broker.Options{
-		Config: cfg, CA: ca, Access: decider, Upstream: o.Upstream,
+		Config: cfg, CA: ca, Access: decider, Requests: requester, Upstream: o.Upstream,
 		// The only inbound path for a secret, and the one place every scheme
 		// is dispatched: two of them acquire a short-lived token first. It
 		// reads the policy in force per call, so a reload reaches it.

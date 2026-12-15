@@ -129,7 +129,7 @@ func TestAFailedWarmLoadIsReportedOnceAndSeedsTheThrottle(t *testing.T) {
 	if err == nil || strings.Contains(err.Error(), fakeSv) {
 		t.Fatalf("Replace error = %v", err)
 	}
-	time.Sleep(100 * time.Millisecond) // ten identical failures from the ticker
+	time.Sleep(50 * time.Millisecond) // about five identical failures from the ticker, inside the 100ms window
 	l.Stop()
 	mu.Lock()
 	defer mu.Unlock()

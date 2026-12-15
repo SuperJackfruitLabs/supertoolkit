@@ -30,6 +30,9 @@ type Access struct {
 	Principals []string
 	Refresh    time.Duration
 	MaxAge     time.Duration
+	// Requests lets this node's agents ask accounts for access through the broker
+	// (`stk access request`); off unless set.
+	Requests bool
 }
 
 // accessFile mirrors the on-disk `access:` block.
@@ -38,6 +41,7 @@ type accessFile struct {
 	Principals []string `yaml:"principals"`
 	Refresh    string   `yaml:"refresh"`
 	MaxAge     string   `yaml:"max_age"`
+	Requests   bool     `yaml:"requests"`
 }
 
 // Access is the parsed `access:` block, nil when the file has none.
@@ -90,7 +94,7 @@ func buildAccess(af *accessFile) (*Access, error) {
 	}
 	return &Access{
 		Accounts: strings.TrimRight(af.Accounts, "/"), Principals: append([]string(nil), af.Principals...),
-		Refresh: refresh, MaxAge: maxAge,
+		Refresh: refresh, MaxAge: maxAge, Requests: af.Requests,
 	}, nil
 }
 

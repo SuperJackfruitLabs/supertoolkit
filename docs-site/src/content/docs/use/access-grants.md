@@ -21,6 +21,7 @@ access:
     - prn_fedcba9876543210fedc
   refresh: 60s     # optional, default 60s
   max_age: 15m     # optional, default 15m; not shorter than refresh
+  requests: true   # optional, default false: agents may ask for access
 
 services:
   forge:
@@ -35,6 +36,8 @@ services:
 - `principals` lists the agents this node serves, at most 200.
 - `refresh` is how often the grants are read; `max_age` is how old they may
   get before only `read` is still allowed.
+- `requests: true` lets this node's agents ask accounts for access through the
+  broker ([Asking for access](#asking-for-access)). Off unless set.
 - The service leaves out `repositories`: grants name them.
 
 Without an `access:` block the policy behaves exactly as it did.
@@ -154,6 +157,7 @@ supertoolkit denied this request: rule access:no-grant (no grant gives propose o
 | `access:git-forge-unreachable` | the forge could not say whether a pushed branch is protected |
 | `access:git-commands-too-long` | a push's command list is over 1 MiB or updates more than 256 refs |
 | `access:git-encoding` | a push body is content-encoded |
+| `access:requests-off` | an agent asked for access and this node's `access:` block does not set `requests: true` |
 
 An allowed request records, as its access rule, `access:identity` (`GET /user`
 or `GET /version`) or `access:` followed by the source of the grant that allowed
@@ -174,6 +178,11 @@ accounts credential included.
 A git push decided ref by ref also carries `refs`: each ref with its
 decision, `<ref> allow` or `<ref> <rule id>` (a `refs:` line in the text
 view); its rule is the first refused ref's.
+
+An access request's row has the capability `(access request)`, the agent,
+the request's id (`request_id`) when accounts named one, and the outcome, such
+as `201 pending` or `409 already_granted`. It never carries the reason the
+agent gave.
 
 ## Git over HTTPS
 
@@ -297,6 +306,31 @@ command list refused before any ref is decided (`access:git-ref`,
 64 MiB shows a transport error instead: the broker reads at most 64 MiB of a
 refused push before it answers. `stk audit` names the rule every time, and a
 push's row lists each ref with its decision (`refs`).
+
+## Asking for access
+
+With `requests: true`, the broker answers one host itself, `stk.invalid`, for
+the agents it serves. Nothing sent there leaves the node except to accounts,
+and the name never resolves:
+
+| Route | |
+|---|---|
+| `POST https://stk.invalid/v1/access/requests` | ask for access; the body is accounts' request (`requestKey`, `system`, `resource`, `verbs`, `reason`, `card`, `durationHours`) |
+| `GET https://stk.invalid/v1/access/requests/{acr_id}` | read one of this agent's requests |
+
+The agent is named only by the placeholder in its `Authorization` header, the
+one `stk run --principal` gives for the governed service; a `principal` in the
+body is replaced by it. The broker forwards the request to accounts with the
+stored `access` credential and passes accounts' answer back as it came, status
+and body: a request for another agent's id is accounts' `404`. A placeholder
+that names no agent is refused as `access:no-principal`, one for an agent not
+in `principals` as `access:unknown-principal`, before anything reaches
+accounts. Any other path or method on `stk.invalid` is a `404`. When a read
+finds the request `approved`, the broker reloads the grants at once rather than
+at the next `refresh`.
+
+Without an `access:` block, `stk.invalid` is any other host outside policy, as
+before.
 
 ## Change it while it runs
 

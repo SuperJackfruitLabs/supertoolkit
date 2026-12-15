@@ -38,6 +38,11 @@ to decide a push are not recorded as rows of their own; the push's row carries
 their outcome in `refs`.
 Rows for any other service carry none of these keys.
 
+An agent asking for access ([Asking for access](/use/access-grants/#asking-for-access))
+writes a row with the capability `(access request)`, the agent, the request's
+id (`request_id`) when accounts named one, and the outcome, never the reason
+the agent gave.
+
 ## No credential is ever recorded
 
 What is kept about the credential is a fingerprint, or the name of the operation

@@ -47,6 +47,16 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
   credential, joined, and any failing read fails the list; with neither, `owner/*` grants stay
   paused as before. `stk doctor` reports such a service with how many agents have their own
   credential, and warns while any listed agent has none.
+- Agents can ask for access through the broker. With `requests: true` in the `access:` block, the
+  broker answers `stk.invalid` itself: `POST /v1/access/requests` and
+  `GET /v1/access/requests/{acr_id}` go to accounts with the stored `access` credential, for the
+  agent the request's placeholder names (a `principal` in the body is replaced). A placeholder
+  naming no agent, an agent outside `principals:` or a node without `requests: true` is refused
+  before anything reaches accounts (`access:no-principal`, `access:unknown-principal`,
+  `access:requests-off`); accounts' answer is passed back as it came. A read that finds the
+  request approved reloads the grants at once. Each call is audited as `(access request)` with
+  the request id and outcome, never the reason. Without an `access:` block `stk.invalid` is
+  unchanged.
 
 ## v0.0.12 — 2026-12-14
 

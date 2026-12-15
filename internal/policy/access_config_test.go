@@ -37,8 +37,8 @@ func TestAccessBlockParsesWithDefaults(t *testing.T) {
 	if a == nil || a.Accounts != "https://accounts.example.test" || len(a.Principals) != 2 {
 		t.Fatalf("Access() = %+v", a)
 	}
-	if a.Refresh != 60*time.Second || a.MaxAge != 15*time.Minute {
-		t.Errorf("defaults = %s, %s", a.Refresh, a.MaxAge)
+	if a.Refresh != 60*time.Second || a.MaxAge != 15*time.Minute || a.Requests {
+		t.Errorf("defaults = %s, %s, requests %v", a.Refresh, a.MaxAge, a.Requests)
 	}
 	svc, _ := cfg.Service("forge")
 	if svc.System() != "forge" {
@@ -53,13 +53,14 @@ access:
   principals: [`+prnA+`]
   refresh: 10s
   max_age: 2m
+  requests: true
 `))
 	if err != nil {
 		t.Fatal(err)
 	}
 	a := cfg.Access()
-	if a.Refresh != 10*time.Second || a.MaxAge != 2*time.Minute {
-		t.Errorf("durations = %s, %s", a.Refresh, a.MaxAge)
+	if a.Refresh != 10*time.Second || a.MaxAge != 2*time.Minute || !a.Requests {
+		t.Errorf("durations = %s, %s, requests %v", a.Refresh, a.MaxAge, a.Requests)
 	}
 }
 

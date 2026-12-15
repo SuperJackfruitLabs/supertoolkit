@@ -65,6 +65,9 @@ type Entry struct {
 	// Refs are a push's refs as each was decided, "<ref> allow" or "<ref> <rule id>"; left out of
 	// every other row.
 	Refs []string `json:"refs,omitempty"`
+	// RequestID is the access request a row about one names (capability "(access request)");
+	// left out of every other row.
+	RequestID string `json:"request_id,omitempty"`
 }
 
 // Ledger appends effects to a file and reads them back.

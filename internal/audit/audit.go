@@ -43,6 +43,18 @@ func (o Observer) Observe(r broker.Record) {
 	for _, ref := range r.Refs {
 		e.Refs = append(e.Refs, EscapeControl(ref))
 	}
+	if r.Kind == broker.KindAccessRequest {
+		// An agent asking for access: the broker answered its own host, so no service and no
+		// credential of one. The row names the request, never the reason given for it.
+		e.Capability, e.RequestID = "(access request)", EscapeControl(r.RequestID)
+		if strings.HasPrefix(r.Status, "403 denied") {
+			e.Policy = "deny"
+		}
+		if err := o.Led.Append(e); err != nil {
+			fmt.Fprintln(os.Stderr, "stk: could not write the audit ledger:", err)
+		}
+		return
+	}
 	if r.Kind != "" {
 		// A host outside policy: no service, no credential, and the evidence
 		// is the rule and the address actually dialled.

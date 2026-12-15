@@ -160,7 +160,7 @@ behaviour or because the code is the broker's own:
   The eleventh is the `io.EOF` compare in `credential/refreshlock_unix.go`,
   left alone because it is in the credential package.
 - **`noctx` in shipped code (2):** the TLS handshakes in `broker/egress.go`
-  and `broker/proxy.go`.
+  and `broker/intercept.go`.
 - **gosec G112 on the broker's one-connection servers.** They have no
   `ReadHeaderTimeout`; adding one would change the proxy.
 - **`nilerr` (3)** in `credential/store.go`, `install/install.go` and

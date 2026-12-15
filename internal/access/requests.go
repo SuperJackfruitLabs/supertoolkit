@@ -1,0 +1,221 @@
+package access
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
+// Access request statuses, as accounts reports them.
+const (
+	StatusPending  = "pending"
+	StatusApproved = "approved"
+	StatusDenied   = "denied"
+	StatusExpired  = "expired"
+	StatusRefused  = "refused"
+)
+
+// RequestID is an access request's id: acr_ and 16 lowercase hex digits.
+var RequestID = regexp.MustCompile(`^acr_[0-9a-f]{16}$`)
+
+// RequestBody is what an agent asks for (treaty: CreateAccessRequest). Principal is always the
+// one CreateRequest is given: whatever a caller put there is replaced.
+type RequestBody struct {
+	Principal     string   `json:"principal"`
+	RequestKey    string   `json:"requestKey"`
+	System        string   `json:"system"`
+	Resource      string   `json:"resource"`
+	Verbs         []string `json:"verbs"`
+	Reason        string   `json:"reason"`
+	Card          string   `json:"card"`
+	DurationHours int      `json:"durationHours"`
+}
+
+// DecidedBy is the person who decided a request.
+type DecidedBy struct {
+	PrincipalID string `json:"principalId"`
+	Label       string `json:"label"`
+}
+
+// RequestGrant is the grant an approval wrote.
+type RequestGrant struct {
+	ID        string `json:"id"`
+	ExpiresAt string `json:"expiresAt"`
+}
+
+// Request is one access request as accounts describes it (treaty: AccessRequest). Raw is the
+// body exactly as accounts answered, for a caller that passes the answer on; for an answer other
+// than 200 or 201 it is the only field set.
+type Request struct {
+	ID            string        `json:"id"`
+	Principal     string        `json:"principal"`
+	System        string        `json:"system"`
+	Resource      string        `json:"resource"`
+	Verbs         []string      `json:"verbs"`
+	Reason        string        `json:"reason"`
+	Card          string        `json:"card"`
+	DurationHours int           `json:"durationHours"`
+	Status        string        `json:"status"`
+	HostedOn      string        `json:"hostedOn"`
+	DecideBy      string        `json:"decideBy"`
+	CreatedAt     string        `json:"createdAt"`
+	DecidedAt     *string       `json:"decidedAt"`
+	DecidedBy     *DecidedBy    `json:"decidedBy"`
+	Grant         *RequestGrant `json:"grant"`
+	Refusal       *string       `json:"refusal"`
+	Raw           []byte        `json:"-"`
+}
+
+// CreateRequest asks accounts for access on principal's behalf (createAccessRequest), with the
+// `access` credential read from o.Credential at this call. body.Principal is replaced by
+// principal. Accounts' answer is returned as it came, its status code beside it: a 200 or 201 is
+// parsed into the Request, any other code leaves only Raw set. err is a transport failure or an
+// answer that is not an access request for principal, and never carries the credential.
+func CreateRequest(ctx context.Context, o Options, principal string, body RequestBody) (Request, int, error) {
+	if !principalID.MatchString(principal) {
+		return Request{}, 0, errors.New("access requests: the principal is not a principal id")
+	}
+	body.Principal = principal
+	raw, err := json.Marshal(body)
+	if err != nil {
+		return Request{}, 0, errors.New("access requests: the body could not be encoded")
+	}
+	return callAccounts(ctx, o, http.MethodPost, "/api/access/requests", principal, raw)
+}
+
+// GetRequest reads one of principal's requests (getAccessRequest). Accounts answers 404 for a
+// request another principal made, and that answer is returned unchanged.
+func GetRequest(ctx context.Context, o Options, principal, id string) (Request, int, error) {
+	if !principalID.MatchString(principal) {
+		return Request{}, 0, errors.New("access requests: the principal is not a principal id")
+	}
+	if !RequestID.MatchString(id) {
+		return Request{}, 0, errors.New("access requests: the request id is not acr_ and 16 hex digits")
+	}
+	path := "/api/access/requests/" + id + "?" + url.Values{"principal": {principal}}.Encode()
+	r, code, err := callAccounts(ctx, o, http.MethodGet, path, principal, nil)
+	if err == nil && r.ID != "" && r.ID != id {
+		return Request{}, 0, errors.New("access requests: accounts answered with another request")
+	}
+	return r, code, err
+}
+
+// accountsBase checks the accounts address as the cache does and returns it with no trailing /.
+func accountsBase(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("base url is not valid")
+	}
+	if u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "127.0.0.1") {
+		return "", errors.New("base url must be https")
+	}
+	return strings.TrimRight(u.String(), "/"), nil
+}
+
+func callAccounts(ctx context.Context, o Options, method, path, principal string, body []byte) (Request, int, error) {
+	base, err := accountsBase(o.BaseURL)
+	if err != nil {
+		return Request{}, 0, errors.New("access requests: " + err.Error())
+	}
+	if o.Credential == nil {
+		return Request{}, 0, errors.New("access requests: no credential source")
+	}
+	cred, err := o.Credential()
+	if err != nil || cred == "" {
+		return Request{}, 0, errors.New("access requests: the accounts credential is unavailable")
+	}
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, base+path, rd)
+	if err != nil {
+		return Request{}, 0, errors.New("access requests: request could not be built")
+	}
+	req.Header.Set("Authorization", "Bearer "+cred)
+	req.Header.Set("Accept", "application/json")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	client := o.HTTP
+	if client == nil {
+		client = &http.Client{Timeout: 30 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return Request{}, 0, fmt.Errorf("access requests: request failed: %s", scrub(err.Error(), cred))
+	}
+	defer func() { _ = resp.Body.Close() }()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil || len(raw) > maxBody {
+		return Request{}, 0, errors.New("access requests: the answer could not be read or is over 1 MiB")
+	}
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
+		return Request{Raw: raw}, resp.StatusCode, nil
+	}
+	var r Request
+	if err := json.Unmarshal(raw, &r); err != nil {
+		return Request{}, 0, errors.New("access requests: accounts answered with a body that is not an access request")
+	}
+	if !RequestID.MatchString(r.ID) || r.Principal != principal || !knownStatus(r.Status) {
+		return Request{}, 0, errors.New("access requests: accounts answered with an access request that is malformed or not this principal's")
+	}
+	r.Raw = raw
+	return r, resp.StatusCode, nil
+}
+
+func knownStatus(s string) bool {
+	switch s {
+	case StatusPending, StatusApproved, StatusDenied, StatusExpired, StatusRefused:
+		return true
+	}
+	return false
+}
+
+// CreateRequest is CreateRequest with the options of the installed cache.
+func (l *Live) CreateRequest(ctx context.Context, principal string, body RequestBody) (Request, int, error) {
+	c := l.cur.Load()
+	if c == nil {
+		return Request{}, 0, errors.New("access requests: this node has no access block")
+	}
+	return CreateRequest(ctx, c.o, principal, body)
+}
+
+// GetRequest is GetRequest with the options of the installed cache.
+func (l *Live) GetRequest(ctx context.Context, principal, id string) (Request, int, error) {
+	c := l.cur.Load()
+	if c == nil {
+		return Request{}, 0, errors.New("access requests: this node has no access block")
+	}
+	return GetRequest(ctx, c.o, principal, id)
+}
+
+// RefreshSoon asks the installed cache's refresher for a load now, beside its schedule. Asks
+// that arrive while one is waiting or running coalesce into one more load; with no cache, or
+// no refresher running, it does nothing.
+func (l *Live) RefreshSoon() {
+	if c := l.cur.Load(); c != nil {
+		c.RefreshSoon()
+	}
+}
+
+// RefreshSoon asks Run for a load now. At most one ask waits; Run makes one load at a time.
+func (c *Cache) RefreshSoon() {
+	select {
+	case c.soon <- struct{}{}:
+	default:
+	}
+}

@@ -288,3 +288,19 @@ func TestObserveCarriesTheRefsOfAPush(t *testing.T) {
 		t.Fatalf("text output does not list the refs:\n%s", out)
 	}
 }
+
+// An access request's row names the request and its outcome, never a service credential.
+func TestObserveRecordsAnAccessRequest(t *testing.T) {
+	obs, dir := auditRig(t)
+	obs.Observe(broker.Record{When: time.Now(), Host: broker.RequestsHost, Method: "POST", Path: "/v1/access/requests",
+		Kind: broker.KindAccessRequest, Principal: "prn_0123456789abcdef0123", RequestID: "acr_0123456789abcdef", Status: "201 pending"})
+	es := clitest.ReadLedger(t, dir)
+	if len(es) != 1 {
+		t.Fatalf("entries = %d", len(es))
+	}
+	e := es[0]
+	if e.Capability != "(access request)" || e.RequestID != "acr_0123456789abcdef" || e.Principal != "prn_0123456789abcdef0123" ||
+		e.Outcome != "201 pending" || e.Credential != "" || e.Policy != "" {
+		t.Fatalf("entry = %+v", e)
+	}
+}

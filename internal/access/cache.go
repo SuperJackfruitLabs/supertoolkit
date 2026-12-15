@@ -66,6 +66,8 @@ type Cache struct {
 	lastErr atomic.Pointer[string]
 	// closedErr is why the closed list could not be read at the last successful refresh.
 	closedErr atomic.Pointer[string]
+	// soon carries RefreshSoon's ask to the refresher; one ask waits at most.
+	soon chan struct{}
 }
 
 // ClosedListError is a refresh whose grants loaded but whose agents-closed list could not be
@@ -87,7 +89,7 @@ func NewCache(o Options) *Cache {
 	if o.Now == nil {
 		o.Now = time.Now
 	}
-	c := &Cache{o: o, client: o.HTTP}
+	c := &Cache{o: o, client: o.HTTP, soon: make(chan struct{}, 1)}
 	known := map[string]bool{}
 	for _, p := range o.Principals {
 		known[p] = true
@@ -162,6 +164,8 @@ func (c *Cache) run(ctx context.Context, first bool, gate *failureGate) {
 			return
 		case <-t.C:
 			step()
+		case <-c.soon:
+			step()
 		}
 	}
 }
@@ -193,12 +197,9 @@ func (c *Cache) Status() Status {
 }
 
 func (c *Cache) endpoint() (string, error) {
-	u, err := url.Parse(c.o.BaseURL)
-	if err != nil || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("access grants: base url is not valid")
-	}
-	if u.Scheme != "https" && (u.Scheme != "http" || u.Hostname() != "127.0.0.1") {
-		return "", errors.New("access grants: base url must be https")
+	base, err := accountsBase(c.o.BaseURL)
+	if err != nil {
+		return "", errors.New("access grants: " + err.Error())
 	}
 	n := len(c.o.Principals)
 	if n < 1 || n > MaxPrincipals {
@@ -208,7 +209,7 @@ func (c *Cache) endpoint() (string, error) {
 	for _, p := range c.o.Principals {
 		q.Add("principal", p)
 	}
-	return strings.TrimRight(u.String(), "/") + "/api/access/grants?" + q.Encode(), nil
+	return base + "/api/access/grants?" + q.Encode(), nil
 }
 
 // Refresh loads the grants once. On any failure the last good snapshot stays in force.

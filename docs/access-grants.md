@@ -126,6 +126,7 @@ was built for.
 | `access:no-verb` | the request names no repository verb and is not one of the identity reads (`GET`/`HEAD` of `/user` or `/version`) |
 | `access:no-grant` | no unexpired grant gives the needed verb on the repository (an `owner/*` grant never gives a closed one) |
 | `access:no-credential` | the request is allowed, but the agent has no credential of its own and the service has no shared one; decided after the grants, never a `502` |
+| `access:requests-off` | an access request reached the broker's own host (`stk.invalid`) and the `access:` block does not set `requests: true` |
 
 An allowed request records, as `access_rule`, `access:identity` (`GET /user` or `GET /version`,
 which need only an active agent) or `access:<source>`, the source of the grant that allowed it (for
@@ -278,6 +279,39 @@ line.
 | `access:git-forge-unreachable` | the forge could not say whether the branch is protected |
 | `access:git-commands-too-long` | the command list is over 1 MiB or updates more than 256 refs |
 | `access:git-encoding` | the push body is content-encoded |
+
+## Access requests
+
+An agent that lacks a grant can ask for it. Accounts owns the request (its record, deduplication,
+the decision and the grant it writes); the broker is only the agent's way in, because the agent
+holds no accounts credential and the broker already knows which agent is asking.
+
+With `requests: true` in the `access:` block, the broker answers `stk.invalid` itself: a CONNECT to
+it is intercepted with the broker's CA and never dialled or resolved. It serves two routes:
+
+- `POST /v1/access/requests`: the body is treaty's `CreateAccessRequest`. The broker replaces
+  `principal` with the agent its placeholder names and forwards it to accounts'
+  `POST /api/access/requests` with the stored `access` credential, read at that call.
+- `GET /v1/access/requests/{acr_id}`: forwarded to `GET /api/access/requests/{acr_id}?principal=<agent>`;
+  accounts answers `404` for a request the agent did not make.
+
+The agent is named only by the `Authorization` placeholder of the governed service
+(`stk:ref:<service>:v1:<principal>`). Before anything reaches accounts, a missing, plain or
+other-service placeholder is refused as `access:no-principal`, a principal outside `principals:`
+as `access:unknown-principal`, and a node without `requests: true` as `access:requests-off`. Any
+other path or method is a `404`. Accounts' answer comes back as it was sent, status and body; a
+transport failure or an answer that is not an access request for that agent is a `502`.
+
+When a read returns `approved`, the broker asks the grants refresher for a load now, beside its
+schedule; asks that arrive while one waits or runs coalesce into one more load. The forge's own
+teams follow on accounts' side, within the forge sync's interval.
+
+Each call writes one audit row: capability `(access request)`, the agent, `request_id` when accounts
+named one, and the outcome (`201 pending`, `404 not_found`, `403 denied: access:requests-off`).
+The agent's reason is never written.
+
+Without an `access:` block nothing about `stk.invalid` changes: it is any other host outside
+policy.
 
 ## Per-agent credentials
 

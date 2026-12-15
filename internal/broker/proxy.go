@@ -29,8 +29,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/net/http2"
-
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/access"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/credential"
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/egress"
@@ -72,8 +70,10 @@ type Record struct {
 	Labels map[string]string
 	// Kind is "" for a brokered service request, KindEgress for a request to a
 	// host outside policy that egress decided, KindTunnel for one tunnelled
-	// with no egress to decide it.
+	// with no egress to decide it, KindAccessRequest for an agent asking for access.
 	Kind string
+	// RequestID is the access request an access-request record is about, when accounts named one.
+	RequestID string
 	// Addr is the address actually dialled for an egress decision: the
 	// evidence that what was decided is what was connected to.
 	Addr string
@@ -119,6 +119,8 @@ type Broker struct {
 	observer Observer
 	// access decides services governed by grants; nil is standalone.
 	access AccessDecider
+	// requests forwards agents' access requests to accounts; nil where there is none.
+	requests AccessRequester
 
 	// proxyKey gates use of the broker. Never logged, recorded or returned.
 	proxyKey string
@@ -168,6 +170,8 @@ type Options struct {
 	// agent the placeholder names, and its grants. Nil is standalone, today's
 	// behaviour; a governed service is then refused, never forwarded.
 	Access AccessDecider
+	// Requests forwards an agent's access request (RequestsHost) to accounts. Nil refuses them.
+	Requests AccessRequester
 }
 
 // ProxyURL is the proxy address a caller uses when ProxyKey is set.
@@ -193,6 +197,7 @@ func New(o Options) (*Broker, error) {
 		log:      o.Logger,
 		observer: o.Observer,
 		access:   o.Access,
+		requests: o.Requests,
 		proxyKey: o.ProxyKey,
 		upstream: o.Upstream,
 		dial:     o.Dial,
@@ -494,6 +499,12 @@ func (b *Broker) handle(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		host = r.Host
 	}
+	// The broker's own host, only where an access: block is configured; without one it is any
+	// other host outside policy, as it always was.
+	if host == RequestsHost && snap.cfg.Access() != nil {
+		b.serveRequestsHost(w)
+		return
+	}
 	svc, inPolicy := snap.byHost[host]
 	if !inPolicy {
 		if pol := snap.cfg.EgressFor(ident); pol != nil {
@@ -550,44 +561,6 @@ func (b *Broker) blindTunnel(ctx context.Context, client net.Conn, hostport stri
 	go func() { _, _ = io.Copy(up, client); close(done) }()
 	_, _ = io.Copy(client, up)
 	<-done
-}
-
-// interceptTLS serves the requests of one intercepted tunnel. It holds the
-// service's name, not its policy: each request looks its policy up afresh.
-func (b *Broker) interceptTLS(client net.Conn, host, svcName string) {
-	leaf, err := b.ca.leafFor(host)
-	if err != nil {
-		b.log.Error("could not mint a leaf", "host", host, "error", err)
-		return
-	}
-	tc := tls.Server(client, &tls.Config{
-		Certificates: []tls.Certificate{*leaf},
-		MinVersion:   tls.VersionTLS12,
-		NextProtos:   []string{"h2", "http/1.1"},
-	})
-	if err := tc.Handshake(); err != nil {
-		// The client refused our CA. This is the loud failure mode, and it is
-		// the safe one: nothing proceeded.
-		b.log.Warn("client refused the broker certificate", "host", host, "error", err)
-		return
-	}
-	defer tc.Close()
-
-	proto := tc.ConnectionState().NegotiatedProtocol
-	if proto == "" {
-		proto = "http/1.1"
-	}
-	h := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		b.forward(w, r, host, proto, svcName)
-	})
-	if proto == "h2" {
-		b.h2.Add(1)
-		(&http2.Server{}).ServeConn(tc, &http2.ServeConnOpts{Handler: h})
-		return
-	}
-	b.h1.Add(1)
-	// A one-connection server returns when its connection closes; that is its end, not a fault.
-	_ = (&http.Server{Handler: h}).Serve(newSingleConnListener(tc))
 }
 
 func serviceForRequest(services []*policy.Service, method, path string) (*policy.Service, bool) {
