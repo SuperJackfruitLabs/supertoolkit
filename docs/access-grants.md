@@ -306,7 +306,7 @@ The agent is named only by the `Authorization` placeholder of the governed servi
 (`stk:ref:<service>:v1:<principal>`). Before anything reaches accounts, a missing, plain or
 other-service placeholder is refused as `access:no-principal`, a principal outside `principals:`
 as `access:unknown-principal`, and a node without `requests: true` as `access:requests-off`. Any
-other path or method is a `404`. Accounts' answer comes back as it was sent, status and body; a
+other path or method is a `404`. Accounts' answer comes back as it was sent, status, body and `Content-Type`; a
 transport failure or an answer that is not an access request for that agent is a `502`.
 
 When a read returns `approved` and the grants in force do not yet hold the approval's grant

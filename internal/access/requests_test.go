@@ -284,3 +284,34 @@ func TestApplyApprovalSkipsAGrantAlreadyHeld(t *testing.T) {
 		t.Fatal("a Live with no cache asked for a load")
 	}
 }
+
+func TestRequestsKeepAccountsContentType(t *testing.T) {
+	f := newRequestsFake(t, 200, pendingRequest(prnA))
+	req, _, err := GetRequest(context.Background(), f.opts(fakeSv), prnA, acrID)
+	if err != nil || req.ContentType != "application/json" {
+		t.Fatalf("ContentType = %q, %v", req.ContentType, err)
+	}
+	f.status, f.body = 409, `{"error":"already_granted"}`
+	req, _, _ = CreateRequest(context.Background(), f.opts(fakeSv), prnA, askBody())
+	if req.ContentType != "application/json" {
+		t.Fatalf("an error answer's ContentType = %q", req.ContentType)
+	}
+}
+
+// A Live's requests go over the cache's own client, the one its grants loads use (with its
+// redirect refusal and timeout), not a client built per call.
+func TestLiveRequestsUseTheCachesClient(t *testing.T) {
+	f := newRequestsFake(t, 200, pendingRequest(prnA))
+	l := NewLive()
+	t.Cleanup(l.Stop)
+	if err := l.Replace(context.Background(), f.opts(fakeSv), false); err != nil {
+		t.Fatal(err)
+	}
+	o, err := l.requestOptions()
+	if err != nil || o.HTTP == nil || o.HTTP != l.Cache().client {
+		t.Fatalf("request options use %p, want the cache's client %p (%v)", o.HTTP, l.Cache().client, err)
+	}
+	if _, err := NewLive().requestOptions(); err == nil {
+		t.Fatal("a Live with no cache gave request options")
+	}
+}

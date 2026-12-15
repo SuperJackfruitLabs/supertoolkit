@@ -65,6 +65,7 @@ func (a *requestsAccounts) handler(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodGet && r.URL.Path == "/api/access/requests/"+acrOwn:
 		a.reads++
 		if r.URL.Query().Get("principal") != prnOwn {
+			w.Header().Set("Content-Type", "application/problem+json; charset=utf-8")
 			w.WriteHeader(http.StatusNotFound)
 			_, _ = io.WriteString(w, `{"error":"not_found"}`)
 			return
@@ -253,9 +254,9 @@ func TestAccessRequestRefusals(t *testing.T) {
 
 func TestAccessRequestStatusOfAnotherAgentsRequestIsAccounts404(t *testing.T) {
 	r := newRequestsRig(t, true, true)
-	st, _, body := r.do(t, "GET", "/v1/access/requests/"+acrOwn, PlaceholderFor("forge", prnShared), "")
-	if st != 404 || body != `{"error":"not_found"}` {
-		t.Fatalf("GET = %d %q, want accounts' 404 unchanged", st, body)
+	st, h, body := r.do(t, "GET", "/v1/access/requests/"+acrOwn, PlaceholderFor("forge", prnShared), "")
+	if st != 404 || body != `{"error":"not_found"}` || h.Get("Content-Type") != "application/problem+json; charset=utf-8" {
+		t.Fatalf("GET = %d %q (%s), want accounts' 404 and its Content-Type unchanged", st, body, h.Get("Content-Type"))
 	}
 	if _, _, reads := r.accounts.calls(); reads != 1 {
 		t.Fatalf("accounts reads = %d", reads)

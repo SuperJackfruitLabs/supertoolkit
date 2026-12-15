@@ -52,8 +52,8 @@ type RequestGrant struct {
 }
 
 // Request is one access request as accounts describes it (treaty: AccessRequest). Raw is the
-// body exactly as accounts answered, for a caller that passes the answer on; for an answer other
-// than 200 or 201 it is the only field set.
+// body exactly as accounts answered and ContentType its Content-Type, for a caller that passes
+// the answer on; for an answer other than 200 or 201 they are the only fields set.
 type Request struct {
 	ID            string        `json:"id"`
 	Principal     string        `json:"principal"`
@@ -72,6 +72,7 @@ type Request struct {
 	Grant         *RequestGrant `json:"grant"`
 	Refusal       *string       `json:"refusal"`
 	Raw           []byte        `json:"-"`
+	ContentType   string        `json:"-"`
 }
 
 // CreateRequest asks accounts for access on principal's behalf (createAccessRequest), with the
@@ -164,7 +165,7 @@ func callAccounts(ctx context.Context, o Options, method, path, principal string
 		return Request{}, 0, errors.New("access requests: the answer could not be read or is over 1 MiB")
 	}
 	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusCreated {
-		return Request{Raw: raw}, resp.StatusCode, nil
+		return Request{Raw: raw, ContentType: resp.Header.Get("Content-Type")}, resp.StatusCode, nil
 	}
 	var r Request
 	if err := json.Unmarshal(raw, &r); err != nil {
@@ -173,7 +174,7 @@ func callAccounts(ctx context.Context, o Options, method, path, principal string
 	if !RequestID.MatchString(r.ID) || r.Principal != principal || !knownStatus(r.Status) {
 		return Request{}, 0, errors.New("access requests: accounts answered with an access request that is malformed or not this principal's")
 	}
-	r.Raw = raw
+	r.Raw, r.ContentType = raw, resp.Header.Get("Content-Type")
 	return r, resp.StatusCode, nil
 }
 
@@ -185,22 +186,34 @@ func knownStatus(s string) bool {
 	return false
 }
 
-// CreateRequest is CreateRequest with the options of the installed cache.
+// CreateRequest is CreateRequest with the options and HTTP client of the installed cache.
 func (l *Live) CreateRequest(ctx context.Context, principal string, body RequestBody) (Request, int, error) {
-	c := l.cur.Load()
-	if c == nil {
-		return Request{}, 0, errors.New("access requests: this node has no access block")
+	o, err := l.requestOptions()
+	if err != nil {
+		return Request{}, 0, err
 	}
-	return CreateRequest(ctx, c.o, principal, body)
+	return CreateRequest(ctx, o, principal, body)
 }
 
-// GetRequest is GetRequest with the options of the installed cache.
+// GetRequest is GetRequest with the options and HTTP client of the installed cache.
 func (l *Live) GetRequest(ctx context.Context, principal, id string) (Request, int, error) {
+	o, err := l.requestOptions()
+	if err != nil {
+		return Request{}, 0, err
+	}
+	return GetRequest(ctx, o, principal, id)
+}
+
+// requestOptions are the installed cache's options with its own client, so a request reuses the
+// connections and redirect refusal the grants loads use.
+func (l *Live) requestOptions() (Options, error) {
 	c := l.cur.Load()
 	if c == nil {
-		return Request{}, 0, errors.New("access requests: this node has no access block")
+		return Options{}, errors.New("access requests: this node has no access block")
 	}
-	return GetRequest(ctx, c.o, principal, id)
+	o := c.o
+	o.HTTP = c.client
+	return o, nil
 }
 
 // RefreshSoon asks the installed cache's refresher for a load now, beside its schedule. Asks

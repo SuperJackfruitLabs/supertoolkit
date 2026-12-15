@@ -147,7 +147,12 @@ func (b *Broker) accessRequest(w http.ResponseWriter, r *http.Request, proto str
 		}
 		b.requests.ApplyApproval(principal, grantID)
 	}
-	w.Header().Set("Content-Type", "application/json")
+	// Accounts' own Content-Type, as it sent it; JSON when it named none.
+	ct := answer.ContentType
+	if ct == "" {
+		ct = "application/json"
+	}
+	w.Header().Set("Content-Type", ct)
 	w.WriteHeader(code)
 	_, _ = w.Write(answer.Raw)
 }
