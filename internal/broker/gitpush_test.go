@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SuperJackfruitLabs/supertoolkit/internal/rules"
 )
@@ -348,6 +349,42 @@ func TestGitPushCredentialUnreadable(t *testing.T) {
 	}
 	if rec := r.lastRecord(t); !strings.HasPrefix(rec.Status, "no credential: ") || strings.HasPrefix(rec.Rule, "access:git-") {
 		t.Fatalf("record %+v, want the no-credential status", rec)
+	}
+}
+
+// All of one push's branch reads share one deadline: a slow forge across many refs is refused as
+// unreachable once it is spent, not after one full read timeout per ref.
+func TestGitPushBranchReadsShareOneDeadline(t *testing.T) {
+	saved := pushBranchBudget
+	pushBranchBudget = 300 * time.Millisecond
+	t.Cleanup(func() { pushBranchBudget = saved })
+	r := newAccessRigGit(t, "pull-requests", true, true)
+	r.mu.Lock()
+	r.forge = func(w http.ResponseWriter, req *http.Request) bool {
+		if !strings.Contains(req.URL.Path, "/branches/") {
+			return false
+		}
+		time.Sleep(120 * time.Millisecond)
+		w.WriteHeader(http.StatusNotFound)
+		return true
+	}
+	r.mu.Unlock()
+	var lines []string
+	for i := 0; i < 10; i++ {
+		lines = append(lines, fmt.Sprintf("%s %s refs/heads/coder-kai/b%d", zeroOID, oidA, i))
+	}
+	start := time.Now()
+	st, hdr, resp := r.push(t, prnOwn, pushBody(lines...), nil)
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatalf("the push took %v, want it refused within the budget", elapsed)
+	}
+	if st != 200 || !strings.Contains(resp, "access:git-forge-unreachable") || hdr.Get("Content-Type") != "application/x-git-receive-pack-result" {
+		t.Fatalf("got %d %q, want refused as access:git-forge-unreachable", st, resp)
+	}
+	for _, h := range r.upstream() {
+		if h.Method == http.MethodPost {
+			t.Fatalf("the push reached the forge: %+v", h)
+		}
 	}
 }
 

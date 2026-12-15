@@ -171,7 +171,7 @@ func (b *Broker) forgeBranch(ctx context.Context, svc *policy.Service, repo, use
 	}
 	req.Header.Set("Accept", "application/json")
 	credential.ReplaceBasic(req, user, secret)
-	client := &http.Client{Transport: b.upstream, Timeout: 30 * time.Second,
+	client := &http.Client{Transport: b.upstream, Timeout: branchReadTimeout,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err := client.Do(req)
 	if err != nil {
@@ -197,6 +197,14 @@ func (b *Broker) forgeBranch(ctx context.Context, svc *policy.Service, repo, use
 	}
 	return BranchState{Exists: true, CanPush: br.UserCanPush}, nil
 }
+
+// branchReadTimeout bounds one branch read; pushBranchBudget bounds all of one push's branch
+// reads together, so a slow forge cannot hold a push for 256 times the first. Variables only so a
+// test can shorten them.
+var (
+	branchReadTimeout = 30 * time.Second
+	pushBranchBudget  = 60 * time.Second
+)
 
 // maxPushRefs is the most ref updates one push may carry.
 const maxPushRefs = 256
@@ -246,6 +254,8 @@ func (b *Broker) checkPush(w http.ResponseWriter, r *http.Request, rec *Record, 
 		}
 	}
 	account := b.access.Account(principal, svc.System())
+	ctx, cancel := context.WithTimeout(r.Context(), pushBranchBudget)
+	defer cancel()
 	// A credential that cannot be read is answered as for any request, not as a forge failure.
 	var credErr error
 	refs, ok := DecidePush(account, updates, func(name string) (BranchState, error) {
@@ -254,7 +264,7 @@ func (b *Broker) checkPush(w http.ResponseWriter, r *http.Request, rec *Record, 
 			credErr = err
 			return BranchState{}, err
 		}
-		return b.forgeBranch(r.Context(), svc, repo, gitUser(account), s, name)
+		return b.forgeBranch(ctx, svc, repo, gitUser(account), s, name)
 	})
 	if credErr != nil {
 		drainPush(r)
