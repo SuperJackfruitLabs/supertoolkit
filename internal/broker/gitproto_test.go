@@ -209,3 +209,10 @@ func TestAdvertisementRefusal(t *testing.T) {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
+
+// Every control character, C1 included, is replaced in a report line.
+func TestPrintableReplacesEveryControl(t *testing.T) {
+	if got := printable("a\x00b\x1bc\x7fd\u0085e\u009bf"); got != "a?b?c?d?e?f" {
+		t.Fatalf("printable = %q", got)
+	}
+}

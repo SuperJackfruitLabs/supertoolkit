@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -59,6 +60,9 @@ func TestDecidePush(t *testing.T) {
 		{"control byte", zeroOID, oidA, "refs/heads/coder-kai/a\x01b", open, nil, "access:git-ref"},
 		{"protected card", oidA, oidB, "refs/heads/card/locked", open, nil, "access:git-protected"},
 		{"forge unreachable", oidA, oidB, "refs/heads/card/card_1", open, errors.New("down"), "access:git-forge-unreachable"},
+		{"Kelvin sign is not k", zeroOID, oidA, "refs/heads/\u212aoder-kai/x", open, nil, "access:git-branch-name"},
+		{"C1 control", zeroOID, oidA, "refs/heads/coder-kai/a\u0085b", open, nil, "access:git-ref"},
+		{"C1 control CSI", zeroOID, oidA, "refs/heads/card/a\u009bb", open, nil, "access:git-ref"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			refs, ok := DecidePush("coder-kai", []RefUpdate{{c.old, c.new, c.ref}}, branchesOf(c.branches, c.readErr, nil))
@@ -79,6 +83,20 @@ func TestDecidePush(t *testing.T) {
 }
 
 // The branch-name refusal tells the agent where it may push.
+// The own namespace is matched with ASCII case folding only: a Unicode fold (Kelvin sign for k,
+// long s for s) never makes another name the agent's.
+func TestDecidePushOwnMatchIsASCII(t *testing.T) {
+	for login, ref := range map[string]string{"kai": "refs/heads/\u212aai/x", "skip": "refs/heads/\u017fkip/x"} {
+		refs, ok := DecidePush(login, []RefUpdate{{zeroOID, oidA, ref}}, branchesOf(nil, nil, nil))
+		if ok || refs[0].Rule != "access:git-branch-name" {
+			t.Fatalf("login %q, %q = %+v, want access:git-branch-name", login, ref, refs)
+		}
+	}
+	if refs, ok := DecidePush("kai", []RefUpdate{{zeroOID, oidA, "refs/heads/KAI/x"}}, branchesOf(nil, nil, nil)); !ok {
+		t.Fatalf("ASCII case folding lost: %+v", refs)
+	}
+}
+
 func TestDecidePushBranchNameReason(t *testing.T) {
 	refs, _ := DecidePush("coder-kai", []RefUpdate{{zeroOID, oidA, "refs/heads/main"}}, branchesOf(nil, nil, nil))
 	if refs[0].Reason != "push to coder-kai/… or card/…" {
@@ -341,6 +359,53 @@ func TestGitPushPlainReportWithoutSideband(t *testing.T) {
 }
 
 // git's probe before a large push is forwarded untouched, with no branch read.
+// More than 256 refs in one push is refused before any credential read or forge call.
+func TestGitPushTooManyRefsRefused(t *testing.T) {
+	lines := func(n int) []string {
+		var l []string
+		for i := 0; i < n; i++ {
+			l = append(l, fmt.Sprintf("%s %s refs/heads/coder-kai/b%03d", zeroOID, oidA, i))
+		}
+		return l
+	}
+	r := newAccessRigGit(t, "pull-requests", true, true)
+	st, _, resp := r.push(t, prnOwn, pushBody(lines(257)...), nil)
+	r.refused(t, st, resp, "access:git-commands-too-long")
+
+	r = newAccessRigGit(t, "pull-requests", true, true)
+	r.branchReads(map[string]bool{}, 0)
+	st, _, resp = r.push(t, prnOwn, pushBody(lines(256)...), nil)
+	if hits := r.upstream(); st != 200 || len(hits) != 257 || hits[256].Method != "POST" {
+		t.Fatalf("256 refs: got %d %q with %d forge requests, want 256 branch reads and the push", st, resp, len(hits))
+	}
+}
+
+// A push with no commands is git's probe only when nothing follows the flush.
+func TestGitPushProbeWithTrailingBytesRefused(t *testing.T) {
+	for _, body := range []string{"0000" + pushPack, "0000x", pkt("shallow "+oidB+"\n") + "0000" + pushPack} {
+		r := newAccessRigGit(t, "pull-requests", true, true)
+		st, _, resp := r.push(t, prnOwn, body, nil)
+		r.refused(t, st, resp, "access:git-ref")
+	}
+}
+
+// An agent with no forge account has no own namespace: "stk", the Basic user standing in for it,
+// is not one; card/** still works, read with that user.
+func TestGitPushWithoutAccount(t *testing.T) {
+	r := newAccessRigGit(t, "pull-requests", true, true)
+	st, hdr, resp := r.push(t, prnShared, pushBody(zeroOID+" "+oidA+" refs/heads/stk/x"), nil)
+	r.pushRefused(t, st, hdr, resp, "access:git-branch-name", 0)
+
+	r = newAccessRigGit(t, "pull-requests", true, true)
+	r.branchReads(map[string]bool{}, 0)
+	body := pushBody(zeroOID + " " + oidA + " refs/heads/card/x")
+	st, _, resp = r.push(t, prnShared, body, nil)
+	hits := r.upstream()
+	if st != 200 || len(hits) != 2 || hits[0].Auth != basicAuth("stk", sharedFake) || hits[1].Body != body {
+		t.Fatalf("card push without an account: got %d %q, forge saw %+v", st, resp, hits)
+	}
+}
+
 func TestGitPushProbeForwarded(t *testing.T) {
 	r := newAccessRigGit(t, "pull-requests", true, true)
 	st, _, resp := r.push(t, prnOwn, "0000", nil)

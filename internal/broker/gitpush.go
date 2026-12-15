@@ -90,7 +90,7 @@ func decideRef(own string, u RefUpdate) RefDecision {
 	if !isBranch || branch == "" || !validRefName(u.Ref) {
 		return refuse(RuleGitRef, "only a branch under refs/heads/ can be pushed")
 	}
-	if first, rest, nested := strings.Cut(branch, "/"); own != "" && nested && rest != "" && strings.EqualFold(first, own) {
+	if first, rest, nested := strings.Cut(branch, "/"); own != "" && nested && rest != "" && asciiEqualFold(first, own) {
 		return RefDecision{Ref: u.Ref, Allow: true}
 	}
 	if rest, card := strings.CutPrefix(branch, "card/"); card && rest != "" {
@@ -104,6 +104,27 @@ func decideRef(own string, u RefUpdate) RefDecision {
 		where = "push to " + own + "/… or card/…"
 	}
 	return refuse(RuleGitBranchName, where)
+}
+
+// asciiEqualFold is strings.EqualFold with ASCII case folding only: a Unicode fold (the Kelvin
+// sign for k, the long s for s) never makes another name match a login.
+func asciiEqualFold(a, b string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := 0; i < len(a); i++ {
+		x, y := a[i], b[i]
+		if 'A' <= x && x <= 'Z' {
+			x += 'a' - 'A'
+		}
+		if 'A' <= y && y <= 'Z' {
+			y += 'a' - 'A'
+		}
+		if x != y {
+			return false
+		}
+	}
+	return true
 }
 
 // usableLogin reports whether login can name an own namespace.
@@ -120,7 +141,7 @@ func validRefName(ref string) bool {
 		return false
 	}
 	for _, c := range ref {
-		if c < 0x20 || c == 0x7f || strings.ContainsRune(" ~^:?*[\\", c) {
+		if c < 0x20 || (c >= 0x7f && c <= 0x9f) || strings.ContainsRune(" ~^:?*[\\", c) {
 			return false
 		}
 	}
@@ -177,6 +198,9 @@ func (b *Broker) forgeBranch(ctx context.Context, svc *policy.Service, repo, use
 	return BranchState{Exists: true, CanPush: br.UserCanPush}, nil
 }
 
+// maxPushRefs is the most ref updates one push may carry.
+const maxPushRefs = 256
+
 // pushDrainLimit bounds how much of a refused push's pack is read and discarded before the answer,
 // so the client is not cut off mid-upload before it can read why.
 const pushDrainLimit = 64 << 20
@@ -195,8 +219,9 @@ func (b *Broker) checkPush(w http.ResponseWriter, r *http.Request, rec *Record, 
 		b.refuse(w, *rec, RuleGitRef, "the push carries no command list")
 		return false
 	}
-	updates, caps, read, err := ParsePushCommands(r.Body, pushCommandsLimit)
-	r.Body = readCloser{io.MultiReader(bytes.NewReader(read), r.Body), r.Body}
+	rest := r.Body
+	updates, caps, read, err := ParsePushCommands(rest, pushCommandsLimit)
+	r.Body = readCloser{io.MultiReader(bytes.NewReader(read), rest), rest}
 	if err != nil {
 		drainPush(r)
 		if errors.Is(err, ErrCommandsTooLong) {
@@ -205,6 +230,20 @@ func (b *Broker) checkPush(w http.ResponseWriter, r *http.Request, rec *Record, 
 			b.refuse(w, *rec, RuleGitRef, "the push's command list could not be read")
 		}
 		return false
+	}
+	if len(updates) > maxPushRefs {
+		drainPush(r)
+		b.refuse(w, *rec, RuleGitCommandsTooLong, fmt.Sprintf("a push may update at most %d refs", maxPushRefs))
+		return false
+	}
+	// A push with no commands is git's probe only when nothing follows the flush.
+	if len(updates) == 0 {
+		var one [1]byte
+		if n, _ := io.ReadFull(rest, one[:]); n > 0 {
+			drainPush(r)
+			b.refuse(w, *rec, RuleGitRef, "a push with no ref update carries nothing after it")
+			return false
+		}
 	}
 	account := b.access.Account(principal, svc.System())
 	refs, ok := DecidePush(account, updates, func(name string) (BranchState, error) {

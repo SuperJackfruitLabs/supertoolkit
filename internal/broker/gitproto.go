@@ -7,6 +7,7 @@ import (
 	"io"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Git's wire format, as much of it as the broker reads and writes: the command list at the head
@@ -168,10 +169,11 @@ func AdvertisementRefusal(service, rule, reason string) []byte {
 	return b.Bytes()
 }
 
-// printable replaces control characters, which would break a pkt-line report, with '?'.
+// printable replaces control characters (C0, DEL and C1), which would break a pkt-line report or
+// a terminal, with '?'.
 func printable(s string) string {
 	return strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f {
+		if unicode.IsControl(r) {
 			return '?'
 		}
 		return r
