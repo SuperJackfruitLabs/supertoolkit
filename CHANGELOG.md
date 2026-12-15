@@ -58,6 +58,12 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
   the request id and outcome, never the reason. Without an `access:` block `stk.invalid` is
   unchanged.
 
+### Changed
+
+- An `access:no-grant` refusal names the repository and says how to ask:
+  `no grant gives <verb> on <owner/repo>; ask with stk access request`, and carries
+  `X-Stk-Access-Request: system=<system>; resource=<owner/repo>; verb=<verb>`.
+
 ## v0.0.12 — 2026-12-14
 
 ### Added

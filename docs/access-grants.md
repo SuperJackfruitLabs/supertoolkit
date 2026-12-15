@@ -137,8 +137,12 @@ the local rules (`access:sudo`, `access:no-principal`, `access:unknown-principal
 it is refused before the placeholder is read. Every refusal is a `403`, `text/plain`:
 
 ```
-supertoolkit denied this request: rule access:no-grant (no grant gives propose on this repository). Nothing was sent.
+supertoolkit denied this request: rule access:no-grant (no grant gives propose on acme/web; ask with stk access request). Nothing was sent.
 ```
+
+An `access:no-grant` refusal also carries `X-Stk-Access-Request: system=<system>; resource=<owner/repo>; verb=<verb>`,
+the verb the request needed on the repository it named, so an agent (or `stk access request`) knows
+exactly what to ask for. No other refusal carries it.
 
 The audit row for such a request carries the agent (`principal`) and the grants' version
 (`policy_version`). It never carries a credential.

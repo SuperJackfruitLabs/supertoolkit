@@ -331,3 +331,32 @@ func TestWithoutAnAccessBlockTheRequestsHostIsAnyOtherHost(t *testing.T) {
 		t.Fatalf("record = %+v, want the tunnel record", rec)
 	}
 }
+
+func TestNoGrantRefusalSaysHowToAsk(t *testing.T) {
+	r := newAccessRig(t, "maintain", true)
+	req, _ := http.NewRequestWithContext(context.Background(), "POST", "https://forge.example.test/api/v1/repos/acme/web/pulls", strings.NewReader(""))
+	req.Header.Set("Authorization", "Bearer "+PlaceholderFor("forge", prnRead))
+	resp, err := r.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != 403 || !strings.Contains(string(body), "rule access:no-grant (no grant gives propose on acme/web; ask with stk access request)") {
+		t.Fatalf("got %d %q", resp.StatusCode, body)
+	}
+	if h := resp.Header.Get(HeaderAccessRequest); h != "system=forge; resource=acme/web; verb=propose" {
+		t.Fatalf("%s = %q", HeaderAccessRequest, h)
+	}
+	// Any other refusal carries no such header.
+	req, _ = http.NewRequestWithContext(context.Background(), "GET", "https://forge.example.test/api/v1/repos/acme/web", nil)
+	req.Header.Set("Authorization", "Bearer "+Placeholder("forge"))
+	resp2, err := r.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp2.Body.Close()
+	if resp2.StatusCode != 403 || resp2.Header.Get(HeaderAccessRequest) != "" {
+		t.Fatalf("no-principal refusal = %d with %q", resp2.StatusCode, resp2.Header.Get(HeaderAccessRequest))
+	}
+}

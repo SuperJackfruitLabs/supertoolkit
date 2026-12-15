@@ -75,20 +75,26 @@ func (b *Broker) accessIdentify(r *http.Request, svc *policy.Service) (string, a
 // (a fetch is read, a push propose). A repository request is decided by the agent's grants for
 // its verb; one of the identity reads (rules.ForgeIdentity: GET /user, GET /version) only needs
 // an active agent; anything else names no repository a grant could bound, so it has no verb and
-// is refused.
-func (b *Broker) accessDecide(r *http.Request, svc *policy.Service, principal string) access.Decision {
+// is refused. ask is the HeaderAccessRequest value when no grant covers the repository verb, ""
+// otherwise.
+func (b *Broker) accessDecide(r *http.Request, svc *policy.Service, principal string) (d access.Decision, ask string) {
 	escaped := r.URL.EscapedPath()
-	if repo, verb, _, ok := gitRequest(r, svc); ok {
-		return b.access.Decide(principal, svc.System(), repo, access.Verb(verb))
+	repo, verb, _, ok := gitRequest(r, svc)
+	if !ok {
+		repo, verb, ok = rules.ForgeVerb(svc.APIPrefix(), r.Method, escaped)
 	}
-	if repo, verb, ok := rules.ForgeVerb(svc.APIPrefix(), r.Method, escaped); ok {
-		return b.access.Decide(principal, svc.System(), repo, access.Verb(verb))
+	if ok {
+		d = b.access.Decide(principal, svc.System(), repo, access.Verb(verb))
+		if !d.Allow && d.Rule == access.RuleNoGrant {
+			ask = askHeader(svc.System(), repo, verb)
+		}
+		return d, ask
 	}
 	if rules.ForgeIdentity(svc.APIPrefix(), r.Method, escaped) {
-		return b.access.Identity(principal)
+		return b.access.Identity(principal), ""
 	}
 	return access.Decision{Rule: RuleAccessNoVerb, Reason: "no grant can decide this request: it names no repository verb",
-		PolicyVersion: b.access.Identity(principal).PolicyVersion}
+		PolicyVersion: b.access.Identity(principal).PolicyVersion}, ""
 }
 
 // gitRequest reports the repository, verb and git service of a git smart-HTTP request that svc

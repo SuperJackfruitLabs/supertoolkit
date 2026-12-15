@@ -25,6 +25,10 @@ const KindAccessRequest = "access-request"
 // `requests: true`.
 const RuleAccessRequestsOff = "access:requests-off"
 
+// HeaderAccessRequest rides on an access:no-grant refusal and names what to ask for:
+// "system=<system>; resource=<owner/repo>; verb=<verb>".
+const HeaderAccessRequest = "X-Stk-Access-Request"
+
 const (
 	requestsPath   = "/v1/access/requests"
 	maxRequestBody = 64 << 10
@@ -41,6 +45,11 @@ type AccessRequester interface {
 }
 
 var _ AccessRequester = (*access.Live)(nil)
+
+// askHeader is HeaderAccessRequest's value for a refused repository verb.
+func askHeader(system, repo, verb string) string {
+	return "system=" + system + "; resource=" + repo + "; verb=" + verb
+}
 
 // serveRequestsHost accepts a CONNECT to RequestsHost and answers its requests itself: nothing
 // is dialled and the name is never resolved.

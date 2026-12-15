@@ -12,6 +12,10 @@ import (
 	"time"
 )
 
+// RuleNoGrant is the refusal of a request no grant covers: the one an agent can ask to have
+// lifted with `stk access request`.
+const RuleNoGrant = "access:no-grant"
+
 const (
 	defaultRefresh = 60 * time.Second
 	defaultMaxAge  = 15 * time.Minute
@@ -353,7 +357,7 @@ func (c *Cache) Decide(principal, system, repo string, verb Verb) Decision {
 	if src, ok := p.Allows(system, repo, verb, closed, now); ok {
 		return Decision{Allow: true, Rule: "access:" + src, Reason: "a grant allows " + string(verb), PolicyVersion: v}
 	}
-	return deny("access:no-grant", "no grant gives "+string(verb)+" on this repository", v)
+	return deny(RuleNoGrant, "no grant gives "+string(verb)+" on "+repo+"; ask with stk access request", v)
 }
 
 // Account is principal's account on system from the last snapshot: "" before the first load, for

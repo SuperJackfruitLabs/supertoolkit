@@ -133,8 +133,12 @@ sent to the provider (most git refusals are answered in git's protocol instead;
 see [What git shows](#what-git-shows)):
 
 ```
-supertoolkit denied this request: rule access:no-grant (no grant gives propose on this repository). Nothing was sent.
+supertoolkit denied this request: rule access:no-grant (no grant gives propose on acme/web; ask with stk access request). Nothing was sent.
 ```
+
+An `access:no-grant` refusal also carries the header
+`X-Stk-Access-Request: system=forge; resource=acme/web; verb=propose`: what to
+ask for, in the words `stk access request` takes.
 
 | Rule | When |
 |---|---|

@@ -721,9 +721,12 @@ See docs/limitations.md.
 	}
 	// Then the agent's grants, which can only narrow what the local rules allowed.
 	if governed {
-		d := b.accessDecide(r, svc, principal)
+		d, ask := b.accessDecide(r, svc, principal)
 		rec.AccessRule, rec.PolicyVersion = d.Rule, d.PolicyVersion
 		if !d.Allow {
+			if ask != "" {
+				w.Header().Set(HeaderAccessRequest, ask)
+			}
 			deny(d.Rule, d.Reason)
 			return
 		}
