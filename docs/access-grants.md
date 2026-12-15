@@ -294,7 +294,7 @@ the decision and the grant it writes); the broker is only the agent's way in, be
 holds no accounts credential and the broker already knows which agent is asking.
 
 With `requests: true` in the `access:` block, the broker answers `stk.invalid` itself: a CONNECT to
-it is intercepted with the broker's CA and never dialled or resolved. It serves two routes:
+it is intercepted with the broker's CA and never dialled or resolved. The name matches in any case and with a trailing dot (`STK.INVALID`, `stk.invalid.`), so no spelling of it reaches the tunnel path. It serves two routes:
 
 - `POST /v1/access/requests`: the body is treaty's `CreateAccessRequest`. The broker replaces
   `principal` with the agent its placeholder names and forwards it to accounts'

@@ -319,6 +319,25 @@ func TestAccessRequestApprovedReadInsideTheFloorLoadsNothing(t *testing.T) {
 	}
 }
 
+func TestAccessRequestHostIsMatchedInAnySpelling(t *testing.T) {
+	r := newRequestsRig(t, true, true)
+	for _, h := range []string{"STK.INVALID", "Stk.Invalid", "stk.invalid."} {
+		req, _ := http.NewRequestWithContext(context.Background(), "POST", "https://"+h+"/v1/access/requests", strings.NewReader(askJSON))
+		req.Header.Set("Authorization", "Bearer "+PlaceholderFor("forge", prnOwn))
+		resp, err := r.client.Do(req)
+		if err != nil {
+			t.Fatalf("%s: %v", h, err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 201 {
+			t.Fatalf("%s = %d, want the broker's own answer", h, resp.StatusCode)
+		}
+	}
+	if r.dials.Load() != 0 {
+		t.Fatalf("the broker dialled %d times for a spelling of its own host", r.dials.Load())
+	}
+}
+
 func TestAccessRequestHostAnswersNothingElse(t *testing.T) {
 	r := newRequestsRig(t, true, true)
 	for _, c := range [][2]string{

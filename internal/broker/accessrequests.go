@@ -47,6 +47,12 @@ type AccessRequester interface {
 
 var _ AccessRequester = (*access.Live)(nil)
 
+// isRequestsHost reports whether host names RequestsHost: in any case, with or without the
+// trailing dot of a fully qualified name, so no spelling of it reaches the tunnel path.
+func isRequestsHost(host string) bool {
+	return strings.EqualFold(strings.TrimSuffix(host, "."), RequestsHost)
+}
+
 // askHeader is HeaderAccessRequest's value for a refused repository verb.
 func askHeader(system, repo, verb string) string {
 	return "system=" + system + "; resource=" + repo + "; verb=" + verb

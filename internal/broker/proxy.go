@@ -501,7 +501,7 @@ func (b *Broker) handle(w http.ResponseWriter, r *http.Request) {
 	}
 	// The broker's own host, only where an access: block is configured; without one it is any
 	// other host outside policy, as it always was.
-	if host == RequestsHost && snap.cfg.Access() != nil {
+	if isRequestsHost(host) && snap.cfg.Access() != nil {
 		b.serveRequestsHost(w)
 		return
 	}
