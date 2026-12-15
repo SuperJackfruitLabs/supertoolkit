@@ -845,6 +845,19 @@ func (b *Broker) decide(r *http.Request, set *rules.Set, svc *policy.Service) (i
 	if err != nil {
 		return rules.IDBadPath, rules.ReasonBadPath, false
 	}
+	// Git's smart HTTP on a service with `git: true` is left to the agent's grants (accessDecide),
+	// which decide it by repository and verb; the local rules cover the API, and the path lies
+	// outside it. A method override is refused here as Evaluate would. The body is not read.
+	if _, _, git := gitRequest(r, svc); git {
+		for k := range r.Header {
+			for _, h := range rules.OverrideHeaders() {
+				if strings.EqualFold(k, h) {
+					return rules.IDMethodOverride, rules.ReasonMethodOverride, false
+				}
+			}
+		}
+		return rules.IDGit, rules.ReasonAllowed, true
+	}
 	// GraphQL is one endpoint carrying every operation, so path rules cannot
 	// govern it. No allow rule reopens it; only allow_graphql does.
 	if !svc.AllowGraphQL() {

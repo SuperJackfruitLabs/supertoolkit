@@ -62,12 +62,17 @@ func (b *Broker) accessIdentify(r *http.Request, svc *policy.Service) (string, a
 	return principal, access.Decision{Allow: true, PolicyVersion: version}, true
 }
 
-// accessDecide runs after the local rules allowed the request: grants never widen them. A
-// repository request is decided by the agent's grants for its verb; one of the identity reads
-// (rules.ForgeIdentity: GET /user, GET /version) only needs an active agent; anything else names
-// no repository a grant could bound, so it has no verb and is refused.
+// accessDecide runs after the local rules allowed the request: grants never widen them. Git's
+// smart HTTP on a service with `git: true` is decided by the grants for its repository and verb
+// (a fetch is read, a push propose). A repository request is decided by the agent's grants for
+// its verb; one of the identity reads (rules.ForgeIdentity: GET /user, GET /version) only needs
+// an active agent; anything else names no repository a grant could bound, so it has no verb and
+// is refused.
 func (b *Broker) accessDecide(r *http.Request, svc *policy.Service, principal string) access.Decision {
 	escaped := r.URL.EscapedPath()
+	if repo, verb, ok := gitRequest(r, svc); ok {
+		return b.access.Decide(principal, svc.System(), repo, access.Verb(verb))
+	}
 	if repo, verb, ok := rules.ForgeVerb(svc.APIPrefix(), r.Method, escaped); ok {
 		return b.access.Decide(principal, svc.System(), repo, access.Verb(verb))
 	}
@@ -76,4 +81,14 @@ func (b *Broker) accessDecide(r *http.Request, svc *policy.Service, principal st
 	}
 	return access.Decision{Rule: RuleAccessNoVerb, Reason: "no grant can decide this request: it names no repository verb",
 		PolicyVersion: b.access.Identity(principal).PolicyVersion}
+}
+
+// gitRequest reports the repository and verb of a git smart-HTTP request that svc carries: svc
+// says `git: true` and the request is one of git's smart-HTTP shapes outside its API prefix.
+func gitRequest(r *http.Request, svc *policy.Service) (repo, verb string, ok bool) {
+	if !svc.Git() {
+		return "", "", false
+	}
+	repo, verb, _, ok = rules.ForgeGitRequest(svc.APIPrefix(), r.Method, r.URL.EscapedPath(), r.URL.RawQuery)
+	return repo, verb, ok
 }

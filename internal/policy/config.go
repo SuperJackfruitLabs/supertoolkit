@@ -105,6 +105,10 @@ func (s *Service) Rules() *rules.Set { return s.ruleSet }
 // service that has none. Parse never produces one: a forge service always loads with rules.
 func DropRulesForTest(s *Service) { s.ruleSet = nil }
 
+// Git reports whether the service carries git smart HTTP outside its API prefix, decided by the
+// agent's grants (`git: true`); only a governed forge service can.
+func (s *Service) Git() bool { return s.entry.Forge != nil && s.entry.Forge.Git }
+
 // AllowGraphQL reports whether /graphql is reachable; false unless set.
 func (s *Service) AllowGraphQL() bool { return s.allowGraphQL }
 
@@ -293,6 +297,7 @@ type file struct {
 		OAuth2       oauth2Override    `yaml:"oauth2"`
 		Rules        []yaml.Node       `yaml:"rules"`
 		AllowGraphQL *bool             `yaml:"allow_graphql"`
+		Git          bool              `yaml:"git"`
 		Labels       yaml.Node         `yaml:"labels"`
 	} `yaml:"services"`
 	Profiles  map[string]map[string][]string `yaml:"profiles"`
@@ -608,6 +613,9 @@ func Parse(path string, raw []byte) (*Config, error) {
 				return nil, fmt.Errorf("%s: %w", path, err)
 			}
 		}
+		if sf.Git && sf.System != SystemForge {
+			return nil, fmt.Errorf("%s: service %q: git: true needs system: forge: git is decided by the agent's grants, so only a governed forge service can carry it", path, name)
+		}
 		var entry *catalog.Entry
 		switch sf.Kind {
 		case "":
@@ -621,7 +629,7 @@ func Parse(path string, raw []byte) (*Config, error) {
 			entry, err = catalog.NewForgeEntry(catalog.ForgeSpec{
 				Name: name, Provider: sf.Provider, Host: sf.Host, APIPrefix: sf.APIPrefix,
 				Auth: sf.Auth, Scheme: sf.Scheme, EnvVar: sf.EnvVar,
-				Repositories: sf.Repositories, Preset: sf.Preset, Governed: sf.System != "",
+				Repositories: sf.Repositories, Preset: sf.Preset, Governed: sf.System != "", Git: sf.Git,
 			})
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", path, err)

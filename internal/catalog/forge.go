@@ -19,6 +19,8 @@ type ForgeSpec struct {
 	// Governed is set for a service whose repositories come from access grants:
 	// it names none, and cannot use auth app, which needs them to mint a token.
 	Governed bool
+	// Git carries git smart HTTP outside APIPrefix, decided by grants; it needs Governed.
+	Git bool
 }
 
 // ForgeInfo is what a forge entry knows beyond an ordinary service.
@@ -37,6 +39,9 @@ type ForgeInfo struct {
 	// installation token by repository name alone.
 	Owner           string
 	RepositoryNames []string
+	// Git is set when the service carries git smart HTTP outside APIPrefix (`git: true`), decided
+	// by the agent's grants. Only a governed service has it.
+	Git bool
 }
 
 type providerDefaults struct {
@@ -108,6 +113,9 @@ func NewForgeEntry(s ForgeSpec) (*Entry, error) {
 	if s.Governed && auth == AuthGitHubApp {
 		return nil, fmt.Errorf("forge %q: auth app needs repositories to restrict its token, so it cannot be governed by system", s.Name)
 	}
+	if s.Git && !s.Governed {
+		return nil, fmt.Errorf("forge %q: git needs a service governed by grants (system: forge): its grants decide every git request", s.Name)
+	}
 	if len(s.Repositories) == 0 && !s.Governed {
 		return nil, fmt.Errorf("forge %q: repositories is required: a forge grant names the repositories it covers", s.Name)
 	}
@@ -169,6 +177,7 @@ func NewForgeEntry(s ForgeSpec) (*Entry, error) {
 			IdentityPath: def.identityPath,
 			Repositories: append([]string(nil), s.Repositories...),
 			APIBase:      apiBase, Owner: owner, RepositoryNames: names,
+			Git: s.Git,
 		},
 	}, nil
 }

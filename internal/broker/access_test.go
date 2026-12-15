@@ -103,12 +103,22 @@ func (r *accessRig) sources() []string {
 // accounts server. withAccess false leaves Options.Access nil.
 func newAccessRig(t *testing.T, preset string, withAccess bool) *accessRig {
 	t.Helper()
+	return newAccessRigGit(t, preset, withAccess, false)
+}
+
+// newAccessRigGit is newAccessRig with `git: true` on the governed forge when git is set.
+func newAccessRigGit(t *testing.T, preset string, withAccess, git bool) *accessRig {
+	t.Helper()
 	accounts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = io.WriteString(w, accessGrants)
 	}))
 	t.Cleanup(accounts.Close)
-	cfg := loadCfg(t, governedPolicy(accounts.URL, preset))
+	pol := governedPolicy(accounts.URL, preset)
+	if git {
+		pol = strings.Replace(pol, "    system: forge\n", "    system: forge\n    git: true\n", 1)
+	}
+	cfg := loadCfg(t, pol)
 
 	rig := &accessRig{}
 	providerCA, err := NewCA("access provider CA", time.Hour)
@@ -654,4 +664,101 @@ func TestForgeClosedReposPageCapIsAnError(t *testing.T) {
 	if hits.Load() != 100 {
 		t.Fatalf("pages asked = %d, want the cap of 100", hits.Load())
 	}
+}
+
+// With git: true, git's smart HTTP outside the API prefix is decided by the agent's grants: a
+// fetch needs read and a push needs propose, from its first request on.
+func TestGitPathsDecidedByGrants(t *testing.T) {
+	const (
+		advUp   = "/acme/web.git/info/refs?service=git-upload-pack"
+		advRecv = "/acme/web.git/info/refs?service=git-receive-pack"
+		upload  = "/acme/web.git/git-upload-pack"
+		receive = "/acme/web.git/git-receive-pack"
+	)
+	type call struct{ method, path string }
+	fetches := []call{{"GET", advUp}, {"POST", upload}}
+	pushes := []call{{"GET", advRecv}, {"POST", receive}}
+
+	for _, c := range fetches {
+		r := newAccessRigGit(t, "pull-requests", true, true)
+		st, body := r.send(t, c.method, "forge.example.test", c.path, PlaceholderFor("forge", prnRead))
+		if st != 200 {
+			t.Fatalf("read %s %s = %d %q, want 200", c.method, c.path, st, body)
+		}
+		hits := r.upstream()
+		want, query, _ := strings.Cut(c.path, "?")
+		if len(hits) != 1 || hits[0].Method != c.method || hits[0].Path != want || hits[0].Query != query {
+			t.Fatalf("upstream = %+v, want %s %s", hits, c.method, c.path)
+		}
+		if rec := r.lastRecord(t); rec.Principal != prnRead || rec.Rule != rules.IDGit || rec.PolicyVersion != 7 {
+			t.Fatalf("record = %+v, want the git rule, the principal and the policy version", rec)
+		}
+	}
+	for _, c := range pushes {
+		r := newAccessRigGit(t, "pull-requests", true, true)
+		st, body := r.send(t, c.method, "forge.example.test", c.path, PlaceholderFor("forge", prnRead))
+		r.refused(t, st, body, "access:no-grant")
+	}
+	for _, c := range append(fetches, pushes...) {
+		r := newAccessRigGit(t, "pull-requests", true, true)
+		st, body := r.send(t, c.method, "forge.example.test", c.path, PlaceholderFor("forge", prnOwn))
+		if st != 200 || len(r.upstream()) != 1 {
+			t.Fatalf("propose %s %s = %d %q (upstream %+v), want 200 forwarded", c.method, c.path, st, body, r.upstream())
+		}
+	}
+}
+
+// Without git: true a governed service keeps refusing git: outside the API prefix by the local
+// rules, inside it by grants (TestGovernedRepositoryLessReadsBeyondIdentityAreRefused).
+func TestGitPathsRefusedWithoutGitKey(t *testing.T) {
+	for _, c := range []struct{ method, path string }{
+		{"GET", "/acme/web.git/info/refs?service=git-upload-pack"},
+		{"POST", "/acme/web.git/git-receive-pack"},
+	} {
+		r := newAccessRig(t, "maintain", true)
+		st, body := r.send(t, c.method, "forge.example.test", c.path, PlaceholderFor("forge", prnOwn))
+		r.refused(t, st, body, rules.IDOutsidePrefix)
+	}
+}
+
+// git: true exempts only git's smart HTTP outside the API prefix from the local rules. Every other
+// path is decided as before: the rest of the site is outside the prefix, and a git-shaped path
+// inside the prefix is an API request.
+func TestGitPathsSkipLocalRules(t *testing.T) {
+	for _, c := range []struct{ method, path string }{
+		{"GET", "/acme/web.git/info/refs?service=git-upload-pack"},
+		{"POST", "/acme/web/git-upload-pack"},
+		{"GET", "/acme/web/info/refs?service=git-receive-pack"},
+		{"POST", "/acme/web.git/git-receive-pack"},
+	} {
+		r := newAccessRigGit(t, "pull-requests", true, true)
+		st, body := r.send(t, c.method, "forge.example.test", c.path, PlaceholderFor("forge", prnOwn))
+		if st != 200 {
+			t.Fatalf("%s %s = %d %q, want 200", c.method, c.path, st, body)
+		}
+	}
+	for _, c := range []struct{ method, path, rule string }{
+		{"GET", "/acme/web.git/info/refs", rules.IDOutsidePrefix},
+		{"GET", "/acme/web.git/HEAD", rules.IDOutsidePrefix},
+		{"GET", "/acme/web.git/objects/info/packs", rules.IDOutsidePrefix},
+		{"GET", "/acme/web.git/info/refs?service=git-upload-pack&service=git-receive-pack", rules.IDOutsidePrefix},
+		{"PUT", "/acme/web.git/git-receive-pack", rules.IDOutsidePrefix},
+		{"GET", "/explore/repos", rules.IDOutsidePrefix},
+		{"POST", "/acme/web/settings", rules.IDOutsidePrefix},
+		// Inside the API prefix a git-shaped request is an API request: a local rule allows this
+		// discovery, and no grant can decide it.
+		{"GET", "/api/v1/acme/web.git/info/refs?service=git-upload-pack", "access:no-verb"},
+		{"POST", "/api/v1/acme/web.git/git-upload-pack", rules.IDDefaultDeny},
+	} {
+		t.Run(c.method+" "+c.path, func(t *testing.T) {
+			r := newAccessRigGit(t, "pull-requests", true, true)
+			st, body := r.send(t, c.method, "forge.example.test", c.path, PlaceholderFor("forge", prnOwn))
+			r.refused(t, st, body, c.rule)
+		})
+	}
+	// A method override is never decided by the request line, git or not.
+	r := newAccessRigGit(t, "pull-requests", true, true)
+	st, body := r.sendWith(t, "GET", "forge.example.test", "/acme/web.git/info/refs?service=git-upload-pack",
+		PlaceholderFor("forge", prnOwn), map[string]string{"X-HTTP-Method-Override": "DELETE"})
+	r.refused(t, st, body, rules.IDMethodOverride)
 }

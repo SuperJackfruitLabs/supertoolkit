@@ -5,6 +5,10 @@ import (
 	"strings"
 )
 
+// IDGit names what let a git smart-HTTP request past the local rules: a service with `git: true`
+// leaves it to the agent's grants.
+const IDGit = "builtin:git"
+
 const (
 	gitUploadPack  = "git-upload-pack"
 	gitReceivePack = "git-receive-pack"
@@ -34,7 +38,8 @@ func ForgeGitVerb(method, escapedPath, rawQuery string) (repo string, verb strin
 	switch {
 	case method == "GET" && len(segs) == 4 && segs[2] == "info" && segs[3] == "refs":
 		q, qerr := url.ParseQuery(rawQuery)
-		if qerr != nil {
+		// One service only: a repeated one could be read one way here and another upstream.
+		if qerr != nil || len(q["service"]) != 1 {
 			return "", "", "", false
 		}
 		service = q.Get("service")
@@ -53,4 +58,18 @@ func ForgeGitVerb(method, escapedPath, rawQuery string) (repo string, verb strin
 		return "", "", "", false
 	}
 	return owner + "/" + name, verb, service, true
+}
+
+// ForgeGitRequest is ForgeGitVerb for a request outside prefix, the service's api_prefix. A
+// request inside the prefix is an API request whatever its shape, so it is never git; with an
+// empty or "/" prefix nothing is outside it, and nothing is git.
+func ForgeGitRequest(prefix, method, escapedPath, rawQuery string) (repo, verb, service string, ok bool) {
+	full, err := NormalizePath(escapedPath)
+	if err != nil {
+		return "", "", "", false
+	}
+	if _, inside := StripPrefix(prefix, full); inside {
+		return "", "", "", false
+	}
+	return ForgeGitVerb(method, escapedPath, rawQuery)
 }
