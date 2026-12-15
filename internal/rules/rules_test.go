@@ -188,6 +188,21 @@ func TestMethodOverrideHeaderDenied(t *testing.T) {
 	}
 }
 
+// HasMethodOverride is the one check Evaluate and the broker share: any override header, in any
+// case, even in a raw (not canonicalised) header map.
+func TestHasMethodOverride(t *testing.T) {
+	for _, h := range []string{"X-HTTP-Method-Override", "X-Method-Override", "X-HTTP-Method", "x-http-method-override", "x-method-override"} {
+		if !HasMethodOverride(http.Header{h: {"DELETE"}}) {
+			t.Errorf("%s: not seen", h)
+		}
+	}
+	for _, hdr := range []http.Header{nil, {}, {"Content-Type": {"application/json"}}, {"X-HTTP-Method-Overrides": {"x"}}} {
+		if HasMethodOverride(hdr) {
+			t.Errorf("%v: seen as an override", hdr)
+		}
+	}
+}
+
 func TestBodyConditionAbsent(t *testing.T) {
 	s := mustSet(t, []string{"acme/widgets"},
 		mustRule(t, "edit", "PATCH /repos/{owner}/{repo}/issues/*", map[string]any{"body.state": "absent"}, true))

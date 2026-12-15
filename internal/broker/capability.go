@@ -32,12 +32,8 @@ const (
 //
 // host is the catalogue host the request is for. The body is never read.
 func decideBuiltin(r *http.Request, svc *policy.Service, host string) (id, reason string, ok bool) {
-	for k := range r.Header {
-		for _, h := range rules.OverrideHeaders() {
-			if strings.EqualFold(k, h) {
-				return rules.IDMethodOverride, rules.ReasonMethodOverride, false
-			}
-		}
+	if rules.HasMethodOverride(r.Header) {
+		return rules.IDMethodOverride, rules.ReasonMethodOverride, false
 	}
 	path := r.URL.Path
 	// A path a provider could read differently from how it was matched names no capability.

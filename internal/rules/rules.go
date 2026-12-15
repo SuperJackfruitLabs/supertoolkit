@@ -36,9 +36,19 @@ var knownMethods = map[string]bool{
 
 var overrideHeaders = []string{"X-HTTP-Method-Override", "X-Method-Override", "X-HTTP-Method"}
 
-// OverrideHeaders are the request headers that ask a provider to act as another method. A
-// request carrying one is never decided by the method on its request line.
-func OverrideHeaders() []string { return append([]string(nil), overrideHeaders...) }
+// HasMethodOverride reports whether h carries a header that asks a provider to act as another
+// method, in any case. A request carrying one is never decided by the method on its request
+// line; Evaluate and the broker share this one check.
+func HasMethodOverride(h http.Header) bool {
+	for k := range h {
+		for _, o := range overrideHeaders {
+			if strings.EqualFold(k, o) {
+				return true
+			}
+		}
+	}
+	return false
+}
 
 // Rule allows or denies one method on one path pattern, optionally only when
 // body conditions hold.
@@ -189,12 +199,8 @@ func (s *Set) Evaluate(prefix string, r Request) Decision {
 	if s == nil {
 		return Decision{RuleID: IDNoRuleSet, Reason: ReasonNoRuleSet}
 	}
-	for k := range r.Header {
-		for _, h := range overrideHeaders {
-			if strings.EqualFold(k, h) {
-				return Decision{RuleID: IDMethodOverride, Reason: ReasonMethodOverride}
-			}
-		}
+	if HasMethodOverride(r.Header) {
+		return Decision{RuleID: IDMethodOverride, Reason: ReasonMethodOverride}
 	}
 	full, err := NormalizePath(r.EscapedPath)
 	if err != nil {

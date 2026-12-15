@@ -849,12 +849,8 @@ func (b *Broker) decide(r *http.Request, set *rules.Set, svc *policy.Service) (i
 	// which decide it by repository and verb; the local rules cover the API, and the path lies
 	// outside it. A method override is refused here as Evaluate would. The body is not read.
 	if _, _, git := gitRequest(r, svc); git {
-		for k := range r.Header {
-			for _, h := range rules.OverrideHeaders() {
-				if strings.EqualFold(k, h) {
-					return rules.IDMethodOverride, rules.ReasonMethodOverride, false
-				}
-			}
+		if rules.HasMethodOverride(r.Header) {
+			return rules.IDMethodOverride, rules.ReasonMethodOverride, false
 		}
 		return rules.IDGit, rules.ReasonAllowed, true
 	}
