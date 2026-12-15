@@ -197,6 +197,9 @@ func (a *ask) check() error {
 		if !verbs[v] {
 			return fail(ExitUsage, "--verb %q: want read, comment, propose, publish or admin", v)
 		}
+		if (v == "publish" || v == "admin") && (a.system == "forge" || a.system == "github") {
+			return fail(ExitUsage, "--verb %s is never granted on %s: a person does that in the forge itself", v, a.system)
+		}
 		seen[v] = true
 	}
 	a.verbs = a.verbs[:0]
@@ -208,8 +211,11 @@ func (a *ask) check() error {
 }
 
 // requestKey makes a repeated command the same request: the agent, what it asks for and the card.
+// The resource is lowercased here only, as accounts compares repositories; the body keeps the
+// agent's spelling.
 func requestKey(principal string, a *ask) string {
-	sum := sha256.Sum256([]byte(strings.Join([]string{principal, a.system, a.resource, strings.Join(a.verbs, ","), a.card}, "\x00")))
+	parts := []string{principal, a.system, strings.ToLower(a.resource), strings.Join(a.verbs, ","), a.card}
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return "cli-" + hex.EncodeToString(sum[:])[:32]
 }
 
@@ -286,11 +292,11 @@ func describe(r access.Request) (string, int) {
 	case access.StatusPending:
 		return fmt.Sprintf("pending %s — a person must decide by %s; nothing has changed yet", r.ID, r.DecideBy), ExitPending
 	case access.StatusApproved:
-		until := "no expiry"
-		if r.Grant != nil {
-			until = r.Grant.ExpiresAt
+		until := ""
+		if r.Grant != nil && r.Grant.ExpiresAt != "" {
+			until = " until " + r.Grant.ExpiresAt
 		}
-		return fmt.Sprintf("approved %s — %s on %s until %s; this broker applies it within a minute, the forge within five",
+		return fmt.Sprintf("approved %s — %s on %s%s; this broker applies it within a minute, the forge within five",
 			r.ID, strings.Join(r.Verbs, ", "), r.Resource, until), ExitGranted
 	case access.StatusDenied:
 		by := "a person"
@@ -306,6 +312,14 @@ func describe(r access.Request) (string, int) {
 		refusal = *r.Refusal
 	}
 	return fmt.Sprintf("refused %s — %s", r.ID, refusal), ExitNo
+}
+
+func knownStatus(s string) bool {
+	switch s {
+	case access.StatusPending, access.StatusApproved, access.StatusDenied, access.StatusExpired, access.StatusRefused:
+		return true
+	}
+	return false
 }
 
 // client reaches the broker's own host through the proxy the environment names.
@@ -426,7 +440,7 @@ func (c *client) call(method, path string, body []byte) (answer, error) {
 func decode(code int, raw []byte) (answer, error) {
 	if code == http.StatusOK || code == http.StatusCreated {
 		var r access.Request
-		if json.Unmarshal(raw, &r) != nil || !access.RequestID.MatchString(r.ID) {
+		if json.Unmarshal(raw, &r) != nil || !access.RequestID.MatchString(r.ID) || !knownStatus(r.Status) {
 			return answer{}, fail(ExitUsage, "the answer is not an access request")
 		}
 		r.Raw = raw

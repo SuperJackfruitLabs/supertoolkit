@@ -328,10 +328,13 @@ policy.
 its environment (exactly one principal across every `stk:ref:<service>:v1:prn_…` value, or exit 2),
 reaches `stk.invalid` through `HTTPS_PROXY` (never directly: no proxy is exit 2) and trusts the CA
 from `SSL_CERT_FILE`, `CURL_CA_BUNDLE`, `REQUESTS_CA_BUNDLE` or `NODE_EXTRA_CA_CERTS`. The
-`requestKey` is `cli-` and the first 32 hex digits of SHA-256 over the principal, system, resource,
-the sorted verbs and the card, joined with NUL, so running the same command twice is one request
-(accounts answers the open one) and a different wording of the reason or duration does not make a
-second. Exit codes: 0 approved or already granted, 3 pending, 4 denied, expired or refused (a
+`requestKey` is `cli-` and the first 32 hex digits of SHA-256 over the principal, system, the
+resource lowercased (the body keeps the agent's spelling; accounts compares repositories in lower
+case), the sorted verbs and the card, joined with NUL, so running the same command twice is one
+request (accounts answers the open one) and a different wording of the reason or duration does not
+make a second. `publish` and `admin` on `forge` or `github` are never granted, so the command
+refuses them (exit 2) before asking. An answer whose status is not one of the five is an error
+(exit 2), and an approval with no grant expiry prints no `until`. Exit codes: 0 approved or already granted, 3 pending, 4 denied, expired or refused (a
 request's status, or a `403`, `409`, `422` or `429` refusal from the broker or accounts), 2 usage,
 environment or transport (including `400`, `404` and `5xx`). `--wait` polls every 5 seconds until
 the request is no longer pending or `--timeout` (default 10 minutes) passes.

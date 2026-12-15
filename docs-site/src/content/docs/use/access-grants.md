@@ -325,7 +325,7 @@ stk access request --resource acme/web --verb propose \
 | Flag | |
 |---|---|
 | `--resource <owner/repo>` | one repository; a wildcard is never requestable |
-| `--verb <v>` | `read`, `comment`, `propose`, `publish` or `admin`; repeat for more than one |
+| `--verb <v>` | `read`, `comment`, `propose`, `publish` or `admin`; repeat for more than one. `publish` and `admin` are never granted on `forge` or `github`, so the command refuses them there (exit 2) before asking |
 | `--reason <text>` | why the card needs it, for the person who decides (at most 500 characters) |
 | `--card <ref>` | the card the access is for |
 | `--for <N>h` | how long, in whole hours, 1h to 720h; accounts caps it, and the grant runs from the decision |
@@ -336,7 +336,7 @@ stk access request --resource acme/web --verb propose \
 It prints one line:
 
 - `pending acr_… — a person must decide by <time>; nothing has changed yet` (exit 3)
-- `approved acr_… — <verbs> on <resource> until <time>; this broker applies it within a minute, the forge within five` (exit 0)
+- `approved acr_… — <verbs> on <resource> until <time>; this broker applies it within a minute, the forge within five` (exit 0; with no `until` when the grant has no expiry)
 - `already granted (<source>, until <time>)`, or `no expiry` (exit 0)
 - `denied acr_… by <name>`, `expired acr_… — nobody decided; ask again only if the card still needs it`, or `refused acr_… — <why>` (exit 4)
 
@@ -344,7 +344,7 @@ A refusal by the broker (such as `access:requests-off`) or by accounts (such as
 `too_many_pending`) is printed on stderr with exit 4; a usage error, no
 placeholder, or a broker that cannot be reached is exit 2. Asking again for the
 same thing on the same card is the same request: the command derives its
-`requestKey` from the agent, system, repository, verbs and card, so a retry
+`requestKey` from the agent, system, repository (in any case), verbs and card, so a retry
 returns the open request instead of making a second one.
 
 ```sh

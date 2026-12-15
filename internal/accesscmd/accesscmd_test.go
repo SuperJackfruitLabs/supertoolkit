@@ -378,3 +378,58 @@ func TestNoProxyFailsClosed(t *testing.T) {
 		t.Fatalf("got %d %q", r.code, r.stderr)
 	}
 }
+
+func TestRequestKeyIgnoresTheResourcesCaseButTheBodyKeepsIt(t *testing.T) {
+	f := newFakeBroker(t)
+	f.answer = func(string, string) (int, string) { return 200, request("pending") }
+	runCLI(t, f.env(prnA), askArgs...)
+	upper := append([]string(nil), askArgs...)
+	upper[2] = "Acme/Web"
+	runCLI(t, f.env(prnA), upper...)
+	if len(f.posts) != 2 || f.posts[0]["requestKey"] != f.posts[1]["requestKey"] {
+		t.Fatalf("keys = %v, %v: one repository in two cases is one ask", f.posts[0]["requestKey"], f.posts[1]["requestKey"])
+	}
+	if f.posts[1]["resource"] != "Acme/Web" {
+		t.Fatalf("resource sent = %v, want the agent's own case", f.posts[1]["resource"])
+	}
+}
+
+func TestPublishAndAdminAreNeverAskedOfForgeOrGitHub(t *testing.T) {
+	f := newFakeBroker(t)
+	f.answer = func(string, string) (int, string) { return 201, request("pending") }
+	for _, c := range [][2]string{{"forge", "publish"}, {"forge", "admin"}, {"github", "publish"}, {"github", "admin"}} {
+		r := runCLI(t, f.env(prnA), "request", "--system", c[0], "--resource", "acme/web", "--verb", "read", "--verb", c[1],
+			"--reason", "x", "--card", "c", "--for", "1h")
+		if r.code != 2 || !strings.Contains(r.stderr, "never granted") {
+			t.Fatalf("%s %s: %d %q", c[0], c[1], r.code, r.stderr)
+		}
+	}
+	if len(f.posts) != 0 {
+		t.Fatalf("the broker was asked %d times", len(f.posts))
+	}
+	if r := runCLI(t, f.env(prnA), "request", "--system", "registry", "--resource", "acme/web", "--verb", "publish",
+		"--reason", "x", "--card", "c", "--for", "1h"); r.code != 3 || len(f.posts) != 1 {
+		t.Fatalf("publish on another system: %d %q", r.code, r.stderr)
+	}
+}
+
+func TestApprovedWithNoExpirySaysNoUntil(t *testing.T) {
+	f := newFakeBroker(t)
+	noGrant := strings.Replace(request("approved"), `"grant":{"id":"g-1","expiresAt":"2026-12-17T11:00:00Z"}`, `"grant":null`, 1)
+	f.answer = func(string, string) (int, string) { return 200, noGrant }
+	r := runCLI(t, f.env(prnA), "status", acr)
+	want := "approved " + acr + " — comment, propose on acme/web; this broker applies it within a minute, the forge within five\n"
+	if r.code != 0 || r.stdout != want {
+		t.Fatalf("got %d %q, want %q", r.code, r.stdout, want)
+	}
+}
+
+func TestAnUnknownStatusIsAnError(t *testing.T) {
+	f := newFakeBroker(t)
+	f.answer = func(string, string) (int, string) {
+		return 200, strings.Replace(request("pending"), `"status":"pending"`, `"status":"maybe"`, 1)
+	}
+	if r := runCLI(t, f.env(prnA), "status", acr); r.code != 2 || r.stdout != "" || !strings.Contains(r.stderr, "not an access request") {
+		t.Fatalf("got %d %q %q", r.code, r.stdout, r.stderr)
+	}
+}
