@@ -64,7 +64,7 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
   `stk access status <acr_id>`: an agent asks for access, and reads the outcome, through the
   broker in front of it, as the agent its placeholder names. One line per outcome; exit 0
   approved or already granted, 3 pending, 4 denied, expired or refused, 2 usage or transport. The
-  same command twice is one request.
+  same command twice is one request; a changed reason or duration is a new one.
 
 ### Changed
 

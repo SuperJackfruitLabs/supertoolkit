@@ -214,7 +214,9 @@ func (a *ask) check() error {
 // The resource is lowercased here only, as accounts compares repositories; the body keeps the
 // agent's spelling.
 func requestKey(principal string, a *ask) string {
-	parts := []string{principal, a.system, strings.ToLower(a.resource), strings.Join(a.verbs, ","), a.card}
+	// The fields accounts compares when it replays a key; any other difference is a conflict there.
+	parts := []string{principal, a.system, strings.ToLower(a.resource), strings.Join(a.verbs, ","), a.reason, a.card,
+		strconv.Itoa(a.hours)}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return "cli-" + hex.EncodeToString(sum[:])[:32]
 }

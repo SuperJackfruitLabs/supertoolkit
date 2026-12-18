@@ -231,8 +231,9 @@ func TestRequestKeyIsStableAcrossRuns(t *testing.T) {
 	f := newFakeBroker(t)
 	f.answer = func(string, string) (int, string) { return 200, request("pending") }
 	runCLI(t, f.env(prnA), askArgs...)
+	// The same ask with its flags reordered: accounts sees the same body, so the key must match.
 	reordered := []string{"request", "--verb", "comment", "--verb", "propose", "--resource", "acme/web",
-		"--reason", "another wording", "--card", "brd_1/crd_2", "--for", "48h"}
+		"--reason", "the card needs a pull request", "--card", "brd_1/crd_2", "--for", "24h"}
 	runCLI(t, f.env(prnA), reordered...)
 	runCLI(t, f.env(prnA), "request", "--resource", "acme/web", "--verb", "read", "--reason", "x", "--card", "brd_1/crd_2", "--for", "1h")
 	k := func(i int) string { s, _ := f.posts[i]["requestKey"].(string); return s }
@@ -244,6 +245,31 @@ func TestRequestKeyIsStableAcrossRuns(t *testing.T) {
 	}
 	if k(0) == k(2) {
 		t.Fatal("a different ask had the same key")
+	}
+}
+
+// accounts replays a key only for the same system, resource (any case), verbs, reason, card
+// and duration, and answers a conflict when a reused key carries a different body. So a
+// changed reason or duration is a new ask with a new key, never a reused one.
+func TestRequestKeyChangesWithReasonAndDuration(t *testing.T) {
+	f := newFakeBroker(t)
+	f.answer = func(string, string) (int, string) { return 200, request("pending") }
+	ask := func(reason, hours string) {
+		runCLI(t, f.env(prnA), "request", "--resource", "acme/web", "--verb", "read",
+			"--reason", reason, "--card", "brd_1/crd_2", "--for", hours)
+	}
+	ask("x", "1h")
+	ask("y", "1h")
+	ask("x", "2h")
+	k := func(i int) string { s, _ := f.posts[i]["requestKey"].(string); return s }
+	if len(f.posts) != 3 {
+		t.Fatalf("posts = %v", f.posts)
+	}
+	if k(0) == k(1) {
+		t.Fatal("a different reason kept the key: accounts would answer a conflict")
+	}
+	if k(0) == k(2) {
+		t.Fatal("a different duration kept the key: accounts would answer a conflict")
 	}
 }
 
