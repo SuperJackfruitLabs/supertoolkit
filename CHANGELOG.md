@@ -7,6 +7,8 @@ v0.0.9 predate this file: their notes are on the GitHub releases.
 
 ## Unreleased
 
+## v0.0.13 — 2026-12-18
+
 ### Added
 
 - Git over HTTPS through a governed forge service. `git: true` on a service with `system: forge`
